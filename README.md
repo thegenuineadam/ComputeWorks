@@ -4,34 +4,36 @@
 
 Built for the ComputeWorks hackathon, Track 1 (Stop Wasting Compute).
 
+The app itself calls no AI model and needs no API key. Everything runs locally with OpenCV, and the token and cost figures are estimates.
+
 ## The problem
 
-Vision models are charged per image, and a bigger image costs more. A camera feed analysed twice a second sends about 170,000 images a day, and most of them show an empty room. Every one is paid for in full.
+Vision models are charged per image, and a bigger image costs more. A camera feed analysed twice a second sends about 170,000 images a day, and most of them show nothing new: an empty room, a test page waiting to load, a fan going round. Every one is paid for in full.
 
 ## The idea
 
-Your eye has a small sharp centre (the *fovea*), and everything else you see is blurry. The blurry part is good at noticing movement, and when something moves your eye turns to look at it. You never process the whole scene in high detail, and you still don't miss things.
-
-This app does the same for an AI. Each time the AI "looks", it gets one of four things:
+Your eye has a small sharp centre (the *fovea*), and everything else you see is blurry. The blurry part is good at noticing movement, and when something moves your eye turns to look at it. This app gives an AI the same habit. Each time the AI "looks", it gets one of four things:
 
 | Mode | When | What the AI receives |
 |---|---|---|
-| **FULL** | First look, a scene cut, the camera moving, or most of the picture changing | The whole frame |
-| **FOCUS** | Something moved, or recently stopped and is still there | A blurry low-res glance at the whole scene, plus sharp full-detail crops of just those areas |
+| **FULL** | First look, a scene cut, the camera moving, a new page | The whole frame |
+| **FOCUS** | Something moved, stopped but is still there, or is pinned | A blurry low-res glance at the whole scene, plus sharp full-detail crops of just those areas |
 | **GLANCE** | Nothing happening, but it's been a while (heartbeat) | Only the blurry glance, to catch slow changes such as smoke |
-| **SKIP** | Nothing has changed | Nothing: the AI isn't called |
+| **SKIP** | Nothing new | Nothing: the AI isn't called |
 
-### The details that make it work
+### What makes it work
 
-1. **Shake compensation.** Hand-held and wobbly cameras make the whole picture shift slightly, which looks like movement everywhere. We measure the shift against the empty scene (`cv2.phaseCorrelate`) and undo it before looking for movement.
-2. **Stillness memory, with a "stopped or left?" check.** When something stops moving, simple motion detection forgets it. That's dangerous: in a care home, the critical moment after a fall is the person lying *still*. We keep watching an area after movement stops, but only while it still looks different from the empty scene. A person who sat down or fell stays in focus. A spot someone walked away from is dropped.
-3. **The blurry glance gives context.** A crop on its own loses context: whose hand is that, and where? The low-res glance costs very few tokens and tells the AI where everything is.
-4. **Full-detail crops can be more accurate than full frames.** Models shrink large images before looking at them, so small details in a 4K frame, like a number plate or a pill on a table, get blurred away. A crop sent at full resolution keeps them.
-5. **Privacy as a side effect.** Only small crops leave the building, never a full picture of someone's room.
+1. **Shake compensation.** Hand-held cameras make the whole picture shift slightly, which looks like movement everywhere. We measure the shift against the empty scene with phase correlation (`cv2.phaseCorrelate`) and undo it before looking for movement.
+2. **Stillness memory, with a "stopped or left?" check.** In a care home, the critical moment after a fall is the person lying *still*. We keep watching an area after movement stops, but only while it still looks different from the empty scene. A person who sat down stays in focus. A spot someone walked away from is dropped.
+3. **Routine motion is ignored.** Fans, trees, flickering lights and loading spinners move all the time but tell the AI nothing new. The app learns which areas are busy nearly all the time and stops paying for them, unless one suddenly gets much busier than usual for that spot. This was inspired by motion-amplification software (see Steve Mould's "Amplifying Invisible Motion"), which separates steady rhythmic motion from everything else.
+4. **Pinned objects.** Drag a box around something, such as a suspect, a product or a jacket you want to edit, and it is followed (OpenCV's CSRT tracker) and kept in sharp focus for the rest of the clip. The pin ends at a scene cut.
+5. **Screen-recording mode.** For app and UI-test recordings, the app keeps a copy of *what the AI has already seen* and sends only the parts of the screen that differ, much as video compression stores only the changes between frames. A login test then costs a few typed characters, a spinner and a clock, not 60 full screenshots.
+6. **Activity timeline and events.** Looks are grouped into events, so you can jump between the moments that matter in long footage.
+7. **Full-detail crops can be more accurate than full frames.** Models shrink large images before looking at them, so small details such as a number plate or a line of error text get blurred away. A crop sent at full resolution keeps them.
 
 ### How cost is estimated
 
-Claude's published rule for images: `tokens = ceil(width / 28) × ceil(height / 28)`, after the image is shrunk to fit the model's limits (current models: 2,576 px long edge and 4,784 tokens). The baseline is "send the full frame every time the AI looks". We count the tokens for exactly the images we would send, and the app also saves those images (`outputs/<video>/payload/`).
+Claude's published rule for images: `tokens = ceil(width / 28) × ceil(height / 28)`, after the image is shrunk to fit the model's limits (current models: 2,576 px long edge and 4,784 tokens). The baseline is "send the full frame every time the AI looks". We count the tokens for exactly the images we would send. The app saves those images too, in `outputs/<video>/payload/`.
 
 ## Running it
 
@@ -57,46 +59,53 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then paste a YouTube link and press **Download & analyse**, or use **Open video file…**. Results are saved in `outputs/`, and **Open saved result…** reopens one without re-analysing.
+**Updating from an older copy:** the app now needs OpenCV's "contrib" build for object tracking. Inside your `.venv`, run `pip uninstall -y opencv-python-headless` and then `pip install -r requirements.txt`. The two builds can't be installed together.
 
-**Offline test video:** `python tools/make_test_video.py test_video.mp4` makes a 30-second clip with a known script (a still room, a person who walks in and stops, a scene cut, a small dropped item). That's useful for checking behaviour, or as a backup demo.
+### Using it
 
-## Settings
+1. Pick a **Use case** preset: CCTV / care home, Search long footage, or UI test recording. Or set things yourself.
+2. Paste a YouTube link and press **Download & analyse**, or use **Open video file…**.
+3. Watch the original and "what the AI receives" side by side. The coloured **timeline** shows every look: green full, orange focus, purple pinned only, grey glance, dark skipped. Click it to jump, or use **Next event** / **Previous event**.
+4. To pin something: pause, press **Pin an object…**, drag a box around it on the left video, then press **Re-analyse with pins**.
+5. **Open saved result…** reopens an earlier analysis without redoing it.
 
-| Setting | What it does |
-|---|---|
-| AI looks per second | How often the AI checks the video (the baseline cost scales with this) |
-| Analyse first | Only process the first N seconds of long videos |
-| Stillness memory | The longest time to keep watching something after it stops moving |
-| Heartbeat | Send a blurry glance at least this often, even when nothing moves |
-| Sensitivity | How small a movement counts |
-| Cost model / $ per M tokens | Which token rule and price to use for the estimate |
+**Test videos** (useful offline, or as a backup demo):
 
-## Which videos it suits
-
-It works best on **fixed cameras watching a scene**: CCTV, care homes, shops, warehouses, wildlife cameras, traffic cameras. On the test clip it sends about 8% of the tokens.
-
-It saves little on **moving-camera or close-up footage** (vlogs, sport broadcasts, films), where the whole picture really is changing. It correctly falls back to full frames there. That's the honest answer, and worth saying in Q&A.
+```bash
+python tools/make_test_video.py test_video.mp4    # room: fan, a person walks in and stops, scene cut, dropped item
+python tools/make_test_screen.py test_screen.mp4  # UI test: typing, sign-in, spinner, dashboard, "Test passed"
+```
 
 ## Results so far
 
-| Video | Saving | Notes |
+| Video | Tokens saved | Notes |
 |---|---|---|
-| Test clip, 1280×720, 30 s | ~91% fewer tokens | Every event handled correctly: walk, stop, cut, dropped item |
-| "Me at the zoo", 320×240, hand-held close-up | ~37% | The presenter fills the frame and moves the whole time |
+| Room test clip, 1280×720, 30 s | **89.5%** | 3 events found. Without the routine-motion filter: 84.6% and the fan looks like activity all the time |
+| UI-test screen recording, 1280×720, 30 s | **92.1%** | Only typed text, the spinner, the clock and the chart get sent |
+| "Me at the zoo", 320×240 hand-held close-up | 51.5% | The presenter fills the frame and moves constantly |
 
-## Next steps
+It suits **fixed cameras and screen recordings** best: CCTV, care homes, shops, wildlife cameras, UI tests, screen-captured demos. It saves little on moving-camera footage (vlogs, sport, films), where the whole picture really is changing. It correctly falls back to full frames there.
 
-1. **Prove "same result".** Send both versions to a vision model (Gemini or Claude) with the same question, and compare the answers on clips with known events. Report how many events each version caught (recall). This is the number that answers "did you miss anything?".
-2. **Learned ignore zones.** Skip areas that move but never matter, such as TVs, trees outside windows, or flickering lights.
-3. **Live webcam mode** for the stage demo.
-4. **"Cameras per GPU"** figure for on-prem deployments (relevant to Argo Compute).
+## Use cases
+
+- **Care homes and CCTV:** watch for falls or intruders without paying for empty rooms.
+- **Searching long footage** (security, investigations): hours of video become a short list of events to review, and only those cost anything.
+- **UI-test recordings** (Cypress, Playwright): AI test triage reads the steps that changed, not hundreds of near-identical screenshots, and crops keep small error text readable.
+- **Wildlife camera traps:** about 76% of Snapshot Serengeti's 7.1 million images are empty ([LILA](https://lila.science/datasets/snapshot-serengeti)).
+- **Video editing:** a pinned and tracked region is what an editing model needs, for example to replace someone's jacket across a clip.
+
+## Prior art (and what's different)
+
+- Frame filtering and region streaming for small detectors are well studied: NoScope (VLDB 2017), Glimpse (SenSys 2015), Reducto and DDS (both SIGCOMM 2020), AccMPEG (MLSys 2022). Motion-gated CCTV is standard, for example Frigate.
+- Visual-token pruning research (FastV, FlashVID and others) works *inside* the model.
+- This app works **before** a paid, closed vision API is called. It crops pixels and decides when to call at all, so it works with any provider, and it measures cost with the provider's own token rule.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `app.py` | The desktop app (PySide6) |
-| `foveate.py` | The engine: motion detection, stillness memory, deciding what to send, the cost model, writing both videos |
+| `foveate.py` | The engine: motion detection, shake compensation, stillness memory, routine filter, pin tracking, screen mode, decisions, cost model, events, writing both videos |
 | `youtube.py` | Downloads the picture-only stream with yt-dlp (no ffmpeg needed) |
-| `tools/make_test_video.py` | Makes the scripted offline test clip |
+| `tools/make_test_video.py`, `tools/make_test_screen.py` | Scripted test clips with known events |
+| `NOTES.md` | Detailed design notes, lessons learnt and the ideas backlog |

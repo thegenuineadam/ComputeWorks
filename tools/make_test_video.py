@@ -5,6 +5,7 @@
   16-20 s nothing moves (the box is still there: stillness memory should keep it in focus for a bit)
   20 s    scene cut to a different room
   22-27 s a small object (a "dropped item") moves in one corner
+  all the time: a ceiling fan spins in the top-left corner (routine motion to ignore)
 Usage: python tools/make_test_video.py [output.mp4]
 """
 import sys
@@ -39,6 +40,12 @@ for i in range(FPS * SECONDS):
     if 22 <= t < 27:  # small dropped item rolling in a corner
         x = int(1000 + (t - 22) * 30)
         cv2.circle(frame, (x, 650), 18, (20, 220, 240), -1)
+    # ceiling fan: constant spinning, carries no new information
+    cx, cy = 120, 110
+    for k in range(3):
+        a = t * 6.0 + k * 2.094
+        cv2.line(frame, (cx, cy), (int(cx + 80 * np.cos(a)), int(cy + 80 * np.sin(a))), (235, 235, 235), 12)
+    cv2.circle(frame, (cx, cy), 14, (40, 40, 40), -1)
     # hand-held wobble: shift by up to 3 px
     dx, dy = int(3 * np.sin(t * 2.1)) + 20, int(3 * np.cos(t * 1.7)) + 20
     frame = frame[dy:dy + H, dx:dx + W].copy()
