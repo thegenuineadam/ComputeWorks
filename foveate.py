@@ -68,6 +68,59 @@ def image_tokens(width: int, height: int, tier: str = DEFAULT_TIER) -> int:
     return math.ceil(w / 28) * math.ceil(h / 28)
 
 
+# Gemini (3.x and 4.x) charges a fixed number of tokens per image, set by the
+# "media resolution" level, whatever the image's pixel size (Google AI Studio docs,
+# checked 10 Dec 2026). Video frames sent as video cost 70 tokens each (280 at high).
+GEMINI_LEVELS = {"low": 280, "medium": 560, "high": 1120, "ultra_high": 2240}
+GEMINI_VIDEO_FRAME_TOKENS = 70
+
+# Models to compare: (token rule, list price in $ per million input tokens).
+# Prices checked 10 Dec 2026 (Anthropic and Google pricing pages).
+MODELS = {
+    "Claude Opus 5.5": ("claude", 4.00),
+    "Claude Sonnet 5.5": ("claude", 2.00),
+    "Claude Haiku 5.5": ("claude", 0.10),
+    "Gemini 3.8 Flash": ("gemini", 0.75),
+    "Gemini 3.1 Flash-Lite": ("gemini", 0.25),
+    "Gemini 3.1 Pro (preview)": ("gemini", 2.00),
+}
+DEFAULT_MODEL = "Claude Opus 5.5"
+
+
+def gemini_tokens_for(pixels: int, full_pixels: int, baseline_level: str = "high") -> int:
+    """Gemini cost of one image holding `pixels` pixels, choosing the lowest detail level
+    that keeps it as sharp as the full frame would be at the baseline level."""
+    full_tokens = GEMINI_LEVELS[baseline_level]
+    needed = full_tokens * pixels / max(1, full_pixels)
+    for tokens in sorted(GEMINI_LEVELS.values()):
+        if tokens >= needed:
+            return min(tokens, full_tokens) if needed <= full_tokens else tokens
+    return max(GEMINI_LEVELS.values())
+
+
+def pack_mosaic(images, gap: int = 4):
+    """Pack several images into one picture, like photos on a contact sheet. Providers
+    that charge per image (Gemini) then see one image instead of many."""
+    if len(images) == 1:
+        return images[0]
+    total = sum(i.shape[0] * i.shape[1] for i in images)
+    width = max(max(i.shape[1] for i in images), int(math.sqrt(total) * 1.3))
+    x = y = row_h = 0
+    places = []
+    for k in sorted(range(len(images)), key=lambda k: -images[k].shape[0]):
+        h, w = images[k].shape[:2]
+        if x and x + w > width:
+            x, y, row_h = 0, y + row_h + gap, 0
+        places.append((k, x, y))
+        x += w + gap
+        row_h = max(row_h, h)
+    canvas = np.zeros((y + row_h, width, 3), np.uint8)
+    for k, x0, y0 in places:
+        h, w = images[k].shape[:2]
+        canvas[y0:y0 + h, x0:x0 + w] = images[k]
+    return canvas
+
+
 # --------------------------------------------------------------------------
 # Settings
 # --------------------------------------------------------------------------
@@ -81,14 +134,28 @@ SENSITIVITY = {
 
 CONTENT_TYPES = ["Camera (fixed or hand-held)", "Screen recording (UI tests, demos)"]
 
+# How motion is found and grouped. "Small" looks at twice the detail, joins far less,
+# and allows more crops: right for drone and distant footage, noisier on grainy video.
+TARGET_SIZES = {
+    "Normal (people, nearby cars)": dict(det_width=320, area=1.0, dilate=(5, 2), margin=0.04, pad=0.15, max_regions=6),
+    "Small (drone, distant, top-down)": dict(det_width=640, area=0.15, dilate=(3, 1), margin=0.006, pad=0.12, max_regions=16),
+}
+DEFAULT_TARGET = next(iter(TARGET_SIZES))
+
 # Ready-made settings for the use cases we demo. Each maps to Settings fields.
 PRESETS = {
     "CCTV / care home camera": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
-                                    heartbeat_seconds=10.0, max_seconds=120, routine_filter=True),
+                                    heartbeat_seconds=10.0, max_seconds=120, routine_filter=True,
+                                    target_size=DEFAULT_TARGET),
+    "Drone / top-down (small targets)": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
+                                             heartbeat_seconds=10.0, max_seconds=120, routine_filter=True,
+                                             target_size="Small (drone, distant, top-down)"),
     "Search long footage (police, security)": dict(content_type=CONTENT_TYPES[0], looks_per_second=1.0,
-                                                   heartbeat_seconds=30.0, max_seconds=3600, routine_filter=True),
+                                                   heartbeat_seconds=30.0, max_seconds=3600, routine_filter=True,
+                                                   target_size=DEFAULT_TARGET),
     "UI test recording (Cypress, Playwright)": dict(content_type=CONTENT_TYPES[1], looks_per_second=2.0,
-                                                    heartbeat_seconds=60.0, max_seconds=600, routine_filter=True),
+                                                    heartbeat_seconds=60.0, max_seconds=600, routine_filter=True,
+                                                    target_size=DEFAULT_TARGET),
 }
 
 
@@ -101,12 +168,15 @@ class Settings:
     sensitivity: str = "Medium"
     context_width: int = 224        # width in pixels of the blurry whole-scene glance
     token_tier: str = DEFAULT_TIER
-    price_per_million: float = 4.0  # $ per million input tokens (Claude Opus 5.5 list price)
+    price_per_million: float = 4.0  # $ per million input tokens for `model` (list price by default)
     save_payload: bool = True       # save the exact images the AI would receive
     content_type: str = CONTENT_TYPES[0]
     routine_filter: bool = True     # ignore areas that move all the time (fans, trees, flicker)
     routine_seconds: float = 3.0    # how long an area must keep moving to count as routine
     pins: list = field(default_factory=list)  # [{"frame": int, "box": [x, y, w, h]}, ...]
+    target_size: str = DEFAULT_TARGET
+    model: str = DEFAULT_MODEL      # which model's token rule and price drive the main figures
+    gemini_level: str = "high"      # Gemini baseline: full frames at this media resolution
 
 
 class Cancelled(Exception):
@@ -406,12 +476,17 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
         raise RuntimeError("Could not create the output video files.")
 
     # Motion detection setup
-    det_w = min(W, SCREEN_DET_WIDTH) if screen else min(W, DET_WIDTH)
+    ts = TARGET_SIZES.get(settings.target_size, TARGET_SIZES[DEFAULT_TARGET])
+    max_regions = ts["max_regions"]
+    det_w = min(W, SCREEN_DET_WIDTH) if screen else min(W, ts["det_width"])
     det_h = max(1, round(H * det_w / W))
     scale = W / det_w
     min_frac, var_threshold = SENSITIVITY.get(settings.sensitivity, SENSITIVITY["Medium"])
     if screen:
         min_frac *= 0.2  # on screens a few changed characters matter
+    else:
+        min_frac *= ts["area"]
+    dilate_k = np.ones((ts["dilate"][0],) * 2, np.uint8)
     min_area_small = min_frac * det_w * det_h
     kernel3 = np.ones((3, 3), np.uint8)
     kernel5 = np.ones((5, 5), np.uint8)
@@ -455,7 +530,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                 x, y = x + shift[0], y + shift[1]
                 out.append(_pad_clamp((int(x * scale), int(y * scale), int(w * scale), int(h * scale)), pad, W, H))
         out = [b for b in out if b[2] > 2 and b[3] > 2]
-        return _cap_boxes(_merge_boxes(out, margin=merge_margin), MAX_REGIONS)
+        return _cap_boxes(_merge_boxes(out, margin=merge_margin), max_regions)
 
     def still_there(box, steady_img):
         """For an area that stopped moving: is something still there (compared with the
@@ -484,10 +559,15 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
     ctx_w = min(settings.context_width, max(56, W // 3))
     ctx_h = max(1, round(H * ctx_w / W))
     tier = settings.token_tier
-    full_tokens = image_tokens(W, H, tier)
+    family = MODELS.get(settings.model, MODELS[DEFAULT_MODEL])[0]
+    claude_full = image_tokens(W, H, tier)
+    gemini_full = GEMINI_LEVELS.get(settings.gemini_level, GEMINI_LEVELS["high"])
+    full_tokens = claude_full if family == "claude" else gemini_full
     ctx_tokens = image_tokens(ctx_w, ctx_h, tier)
+    totals = {"claude": [0, 0], "gemini": [0, 0]}  # [every-frame baseline, foveated]
 
-    look_interval = fps / max(settings.looks_per_second, 0.01)  # in frames
+    looks_per_second = min(settings.looks_per_second, fps)  # can't look more often than there are frames
+    look_interval = fps / max(looks_per_second, 0.01)  # in frames
     next_look = 0.0
     pending_full, full_reason = True, "first look"
     last_sent_t = -1e9
@@ -563,7 +643,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                     mask[:, -bx:] = 0
                     _, mask = cv2.threshold(mask, 200, 255, cv2.THRESH_BINARY)  # drop shadows
                     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel3)       # remove speckles
-                    mask = cv2.dilate(mask, kernel5, iterations=2)               # join nearby bits
+                    mask = cv2.dilate(mask, dilate_k, iterations=ts["dilate"][1])  # join nearby bits
                     if cv2.countNonZero(mask) / mask.size > GLOBAL_MOTION_FRAC:
                         # Most of the picture is changing (camera panning, zooming, lights).
                         reset_scene(small)
@@ -575,7 +655,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                                                mask=cv2.bitwise_not(mask))
                         if routine:
                             mask, routine_cells = routine.apply(mask)
-                        boxes = boxes_from_mask(mask, 0.15, int(0.04 * W), shift=(drift[0], drift[1]))
+                        boxes = boxes_from_mask(mask, ts["pad"], int(ts["margin"] * W), shift=(drift[0], drift[1]))
 
             # ---- 2. Stillness memory ----
             # A moving area replaces any remembered area it touches (same object, new place),
@@ -603,8 +683,8 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                         r.box = fitted
                         kept.append(r)
             regions = [r for r in kept if not any(o is not r and _is_fragment(r.box, o.box) for o in kept)]
-            if len(regions) > MAX_REGIONS:
-                capped = _cap_boxes([r.box for r in regions], MAX_REGIONS)
+            if len(regions) > max_regions:
+                capped = _cap_boxes([r.box for r in regions], max_regions)
                 regions = [Region(box=b, last_moved=max((r.last_moved for r in regions if _overlap(r.box, b)),
                                                         default=t)) for b in capped]
 
@@ -672,7 +752,22 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                         x0, y0, x1, y1 = to_det(b)
                         state["known"][y0:y1, x0:x1] = small[y0:y1, x0:x1]
 
-            tokens = sum(image_tokens(img.shape[1], img.shape[0], tier) for _, img in images)
+            # Claude charges by image size, so crops are sent as separate images. Gemini
+            # charges per image, so everything for one look is packed into one picture.
+            claude_tokens = sum(image_tokens(img.shape[1], img.shape[0], tier) for _, img in images)
+            mosaic = None
+            if mode == "FULL":
+                gemini_tokens = gemini_full
+            elif images:
+                mosaic = pack_mosaic([img for _, img in images])
+                gemini_tokens = gemini_tokens_for(mosaic.shape[0] * mosaic.shape[1], W * H, settings.gemini_level)
+            else:
+                gemini_tokens = 0
+            totals["claude"][0] += claude_full
+            totals["claude"][1] += claude_tokens
+            totals["gemini"][0] += gemini_full
+            totals["gemini"][1] += gemini_tokens
+            tokens = claude_tokens if family == "claude" else gemini_tokens
             baseline_total += full_tokens
             fovea_total += tokens
             pixels_baseline += W * H
@@ -683,6 +778,9 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
             if settings.save_payload:
                 for name, img in images:
                     cv2.imwrite(str(payload_dir / f"look{len(looks):04d}_{name}.jpg"), img,
+                                [cv2.IMWRITE_JPEG_QUALITY, 88])
+                if mosaic is not None and len(images) > 1:
+                    cv2.imwrite(str(payload_dir / f"look{len(looks):04d}_gemini_packed.jpg"), mosaic,
                                 [cv2.IMWRITE_JPEG_QUALITY, 88])
 
             # Build the picture of "what the AI received"
@@ -705,7 +803,8 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
             shown_info = f"{tokens:,} tokens (full frame: {full_tokens:,})" if mode != "SKIP" else "AI not called"
 
             look_info = {"look": len(looks), "frame": frame_idx, "t": round(t, 3), "mode": mode,
-                         "reason": reason, "tokens": tokens, "images": [n for n, _ in images],
+                         "reason": reason, "tokens": tokens, "claude_tokens": claude_tokens,
+                         "gemini_tokens": gemini_tokens, "images": [n for n, _ in images],
                          "n_motion": n_motion, "n_moving": n_moving, "n_pins": len(live_pins)}
             looks.append(look_info)
 
@@ -740,6 +839,16 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
     duration = frame_idx / fps
     per_day = 86400 / duration if duration else 0
     price = settings.price_per_million / 1e6
+    model_costs = []
+    for name, (fam, list_price) in MODELS.items():
+        pr = (settings.price_per_million if name == settings.model else list_price) / 1e6
+        base, fov = totals[fam]
+        model_costs.append({"model": name, "family": fam, "price_per_million": pr * 1e6,
+                            "baseline_tokens": base, "foveated_tokens": fov,
+                            "baseline_cost_per_day": base * pr * per_day,
+                            "foveated_cost_per_day": fov * pr * per_day,
+                            "saved_pct": round(100 * (1 - fov / base), 1) if base else 0.0})
+    gemini_video_tokens = GEMINI_VIDEO_FRAME_TOKENS * len(looks)
     events = find_events(looks, look_interval / fps)
     active_s = sum(e["end_t"] - e["start_t"] for e in events)
     summary = {
@@ -752,6 +861,10 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
         "baseline_cost": baseline_total * price, "foveated_cost": fovea_total * price,
         "baseline_cost_per_day": baseline_total * price * per_day,
         "foveated_cost_per_day": fovea_total * price * per_day,
+        "model": settings.model, "family": family, "looks_per_second": looks_per_second,
+        "claude_full_frame_tokens": claude_full, "gemini_full_frame_tokens": gemini_full,
+        "provider_totals": totals, "model_costs": model_costs,
+        "gemini_native_video_tokens": gemini_video_tokens,
         "events": len(events), "active_seconds": round(active_s, 1),
         "active_pct": round(100 * active_s / duration, 1) if duration else 0.0,
         "settings": asdict(settings),

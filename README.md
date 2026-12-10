@@ -31,9 +31,17 @@ Your eye has a small sharp centre (the *fovea*), and everything else you see is 
 6. **Activity timeline and events.** Looks are grouped into events, so you can jump between the moments that matter in long footage.
 7. **Full-detail crops can be more accurate than full frames.** Models shrink large images before looking at them, so small details such as a number plate or a line of error text get blurred away. A crop sent at full resolution keeps them.
 
-### How cost is estimated
+8. **Small-target mode.** For drone and distant footage, it looks for movement at twice the detail, joins far less, and allows up to 16 crops, so cars that pass close to each other keep separate boxes.
 
-Claude's published rule for images: `tokens = ceil(width / 28) × ceil(height / 28)`, after the image is shrunk to fit the model's limits (current models: 2,576 px long edge and 4,784 tokens). The baseline is "send the full frame every time the AI looks". We count the tokens for exactly the images we would send. The app saves those images too, in `outputs/<video>/payload/`.
+### How cost is estimated, and comparing Claude with Gemini
+
+The baseline is "send the full frame every time the AI looks". Every result shows a table comparing Claude Opus, Sonnet and Haiku 5.5 with Gemini 3.8 Flash, 3.1 Flash-Lite and 3.1 Pro.
+
+- **Claude** charges by image size: `tokens = ceil(width / 28) × ceil(height / 28)`, after the image is shrunk to fit the model's limits (current models: 2,576 px long edge and 4,784 tokens). Small crops are cheap, so they're sent as separate images.
+- **Gemini** (3.x and 4.x) charges a **fixed amount per image**, set by its "media resolution": 280 tokens (low), 560 (medium), 1,120 (high, the default) or 2,240 (ultra). Separate crops would cost more than the full frame. So each look's overview and crops are **packed into one image**, at the lowest detail level that keeps them as sharp as the full frame. A look therefore never costs less than 280 tokens, and that's why Gemini savings top out around 75%, plus whatever the skipped looks save.
+- Gemini's own video input costs only 70 tokens a frame, but at low detail. The app shows that figure for reference.
+
+Prices were checked on 10 December 2026. The app saves the exact images it would send, including Gemini's packed image, in `outputs/<video>/payload/`.
 
 ## Running it
 
@@ -63,7 +71,7 @@ python app.py
 
 ### Using it
 
-1. Pick a **Use case** preset: CCTV / care home, Search long footage, or UI test recording. Or set things yourself.
+1. Pick a **Use case** preset: CCTV / care home, Drone / top-down (small targets), Search long footage, or UI test recording. Or set things yourself. Choose the **Model** whose prices drive the headline figure.
 2. Paste a YouTube link and press **Download & analyse**, or use **Open video file…**.
 3. Watch the original and "what the AI receives" side by side. The coloured **timeline** shows every look: green full, orange focus, purple pinned only, grey glance, dark skipped. Click it to jump, or use **Next event** / **Previous event**.
 4. To pin something: pause, press **Pin an object…**, drag a box around it on the left video, then press **Re-analyse with pins**.
@@ -78,11 +86,12 @@ python tools/make_test_screen.py test_screen.mp4  # UI test: typing, sign-in, sp
 
 ## Results so far
 
-| Video | Tokens saved | Notes |
-|---|---|---|
-| Room test clip, 1280×720, 30 s | **89.5%** | 3 events found. Without the routine-motion filter: 84.6% and the fan looks like activity all the time |
-| UI-test screen recording, 1280×720, 30 s | **92.1%** | Only typed text, the spinner, the clock and the chart get sent |
-| "Me at the zoo", 320×240 hand-held close-up | 51.5% | The presenter fills the frame and moves constantly |
+| Video | Saved on Claude | Saved on Gemini | Notes |
+|---|---|---|---|
+| Top-down drone over a crossroads, 1280×720, 60 s, small targets | **92.9%** | 75.8% | Each car gets its own box. At 24 looks a second: 94% and 77% |
+| Room test clip, 1280×720, 30 s | **89.5%** | 73.8% | 3 events. Without the routine-motion filter, Claude 84.6%, and the fan looks like constant activity |
+| UI-test screen recording, 1280×720, 30 s | **92.1%** | 76.2% | Only typed text, the spinner, the clock and the chart get sent |
+| "Me at the zoo", 320×240 hand-held close-up | 51.5% | n/a | The presenter fills the frame and moves constantly |
 
 It suits **fixed cameras and screen recordings** best: CCTV, care homes, shops, wildlife cameras, UI tests, screen-captured demos. It saves little on moving-camera footage (vlogs, sport, films), where the whole picture really is changing. It correctly falls back to full frames there.
 

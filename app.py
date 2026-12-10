@@ -250,7 +250,12 @@ class MainWindow(QMainWindow):
         self.content.addItems(foveate.CONTENT_TYPES)
         self.content.setToolTip("Camera: real-world footage. Screen recording: app or test recordings, "
                                 "where only the parts that changed since the AI last looked are sent.")
-        self.looks = self._dspin(0.25, 10, 2.0, 0.25, "How many times per second the AI looks at the video")
+        self.looks = self._dspin(0.25, 30, 2.0, 0.25, "How many times per second the AI looks at the video "
+                                 "(up to 30, and never more often than the video's own frame rate)")
+        self.target = QComboBox()
+        self.target.addItems(list(foveate.TARGET_SIZES))
+        self.target.setToolTip("Small: look for movement at twice the detail and keep nearby targets "
+                               "separate. Best for drone and distant footage; noisier on grainy video.")
         self.max_s = QSpinBox()
         self.max_s.setRange(5, 4 * 3600)
         self.max_s.setValue(60)
@@ -265,17 +270,25 @@ class MainWindow(QMainWindow):
         self.routine_chk.setChecked(True)
         self.routine_chk.setToolTip("Learn areas that move all the time (fans, trees, flickering lights, spinners) "
                                     "and stop paying for them, unless they suddenly get much busier")
-        self.tier = QComboBox()
-        self.tier.addItems(list(foveate.TOKEN_TIERS))
-        self.price = self._dspin(0.01, 100, 4.0, 0.5, "Price per million input tokens, in US dollars (Claude Opus 5.5 = $4)")
+        self.model = QComboBox()
+        self.model.addItems(list(foveate.MODELS))
+        self.model.setToolTip("Which model's token rule and price drive the main figures. "
+                              "All models are compared in the table at the bottom.")
+        self.price = self._dspin(0.01, 100, foveate.MODELS[foveate.DEFAULT_MODEL][1], 0.05,
+                                 "Price per million input tokens, in US dollars (list price for the chosen model)")
         self.price.setPrefix("$")
+        self.model.currentTextChanged.connect(lambda m: self.price.setValue(foveate.MODELS[m][1]))
+        self.payload_chk = QCheckBox("Save images sent to AI")
+        self.payload_chk.setChecked(True)
+        self.payload_chk.setToolTip("Save every image the AI would receive into the output folder. "
+                                    "Turn off at high look rates to save time and disk space.")
 
         srow1, srow2 = QHBoxLayout(), QHBoxLayout()
         for target, items in [(srow1, [("Use case", self.preset), ("Content", self.content),
                                        ("AI looks per second", self.looks), ("Analyse first", self.max_s),
                                        ("Stillness memory (s)", self.hold), ("Heartbeat (s)", self.heart)]),
-                              (srow2, [("Sensitivity", self.sens), (None, self.routine_chk),
-                                       ("Cost model", self.tier), ("$ / M tokens", self.price)])]:
+                              (srow2, [("Target size", self.target), ("Sensitivity", self.sens), (None, self.routine_chk),
+                                       ("Model", self.model), ("$ / M tokens", self.price), (None, self.payload_chk)])]:
             for label, w in items:
                 if label:
                     target.addWidget(QLabel(label))
@@ -385,14 +398,16 @@ class MainWindow(QMainWindow):
         self.heart.setValue(p["heartbeat_seconds"])
         self.max_s.setValue(int(p["max_seconds"]))
         self.routine_chk.setChecked(p["routine_filter"])
+        self.target.setCurrentText(p.get("target_size", foveate.DEFAULT_TARGET))
 
     def settings(self) -> foveate.Settings:
         return foveate.Settings(
             looks_per_second=self.looks.value(), max_seconds=self.max_s.value(),
             hold_seconds=self.hold.value(), heartbeat_seconds=self.heart.value(),
-            sensitivity=self.sens.currentText(), token_tier=self.tier.currentText(),
+            sensitivity=self.sens.currentText(), model=self.model.currentText(),
             price_per_million=self.price.value(), content_type=self.content.currentText(),
-            routine_filter=self.routine_chk.isChecked(), pins=[dict(p) for p in self.pins])
+            routine_filter=self.routine_chk.isChecked(), target_size=self.target.currentText(),
+            save_payload=self.payload_chk.isChecked(), pins=[dict(p) for p in self.pins])
 
     def _busy(self, busy: bool):
         for w in (self.go_btn, self.file_btn, self.prev_btn, self.url, self.reanalyse_btn, self.pin_btn):
@@ -519,19 +534,41 @@ class MainWindow(QMainWindow):
         looks = max(s["looks"], 1)
         dur = s["duration_s"]
         events = s.get("events", 0)
-        self.stats.setText(
+        model = s.get("model", "Claude Opus 5.5")
+        lps = s.get("looks_per_second", s["settings"]["looks_per_second"])
+        text = (
             f"<span style='font-size:20px'><b>{s['saved_pct']:.0f}% fewer image tokens</b></span>"
-            f" &nbsp; ({s['baseline_tokens']:,} → {s['foveated_tokens']:,} for {dur:.0f} s of video,"
-            f" {s['width']}×{s['height']}, AI looking {s['settings']['looks_per_second']:g}× per second)<br>"
-            f"Pixels sent to the AI: <b>{s['pixels_sent_pct']:.0f}%</b> of sending every full frame. &nbsp;"
-            f"Looks: <b>{m['FULL']}</b> full frame · <b>{m['FOCUS']}</b> focused · <b>{m['GLANCE']}</b> glance · "
-            f"<b>{m['SKIP']}</b> skipped ({100 * m['SKIP'] / looks:.0f}% of the time the AI wasn't called)<br>"
-            f"Activity: <b>{events}</b> event(s) covering <b>{s.get('active_seconds', 0):.0f} s</b> of {dur:.0f} s "
-            f"({s.get('active_pct', 0):.0f}%). Use <i>Next event</i> to jump between them.<br>"
-            f"Estimated cost for one camera running 24 hours at ${s['settings']['price_per_million']:g} per million tokens: "
-            f"<b>${s['baseline_cost_per_day']:,.2f}</b> every-frame vs <b>${s['foveated_cost_per_day']:,.2f}</b> foveated. "
-            f"<span style='color:#888'>(No AI is called: this is an estimate using Claude's image rule, "
-            f"ceil(w/28)×ceil(h/28) after resizing; {s['full_frame_tokens']:,} tokens per full frame.)</span>")
+            f" on {model} &nbsp; ({s['baseline_tokens']:,} → {s['foveated_tokens']:,} for {dur:.0f} s of video,"
+            f" {s['width']}×{s['height']}, AI looking {lps:g}× per second)<br>"
+            f"Pixels sent: <b>{s['pixels_sent_pct']:.0f}%</b> of every full frame. &nbsp;"
+            f"Looks: <b>{m['FULL']}</b> full · <b>{m['FOCUS']}</b> focused · <b>{m['GLANCE']}</b> glance · "
+            f"<b>{m['SKIP']}</b> skipped ({100 * m['SKIP'] / looks:.0f}% of the time the AI wasn't called). &nbsp;"
+            f"Activity: <b>{events}</b> event(s), {s.get('active_seconds', 0):.0f} s of {dur:.0f} s "
+            f"({s.get('active_pct', 0):.0f}%).")
+        costs = s.get("model_costs")
+        if costs:
+            rows = "".join(
+                f"<tr><td>{'<b>' if c['model'] == model else ''}{c['model']}{'</b>' if c['model'] == model else ''}</td>"
+                f"<td align='right'>${c['price_per_million']:.2f}</td>"
+                f"<td align='right'>${c['baseline_cost_per_day']:,.2f}</td>"
+                f"<td align='right'><b>${c['foveated_cost_per_day']:,.2f}</b></td>"
+                f"<td align='right'>{c['saved_pct']:.0f}%</td></tr>" for c in costs)
+            text += (
+                "<table cellspacing='0' cellpadding='3' style='margin-top:4px'>"
+                "<tr><th align='left'>Cost for one camera, 24 hours</th><th>$ / M tokens</th>"
+                "<th>Every full frame</th><th>Foveated</th><th>Saved</th></tr>"
+                f"{rows}</table>"
+                f"<span style='color:#888'>No AI is called: these are estimates. Claude charges by image size "
+                f"(ceil(w/28)×ceil(h/28); {s.get('claude_full_frame_tokens', s['full_frame_tokens']):,} tokens a full frame), "
+                f"so crops go as separate images. Gemini charges a fixed amount per image "
+                f"({s.get('gemini_full_frame_tokens', 1120):,} for a full frame at high detail, 280 minimum), "
+                f"so each look's crops are packed into one image. For reference, Gemini's own video input "
+                f"would be {s.get('gemini_native_video_tokens', 0):,} tokens at 70 a frame, but at low detail.</span>")
+        else:
+            text += (f"<br>Estimated cost for one camera running 24 hours at ${s['settings']['price_per_million']:g} "
+                     f"per million tokens: <b>${s['baseline_cost_per_day']:,.2f}</b> every-frame vs "
+                     f"<b>${s['foveated_cost_per_day']:,.2f}</b> foveated.")
+        self.stats.setText(text)
 
     def _read_pair(self):
         ok1, f1 = self.caps[0].read()

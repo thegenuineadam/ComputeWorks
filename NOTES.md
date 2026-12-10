@@ -55,6 +55,25 @@ Outputs, in `outputs/<title>/`:
    - A scene cut marks all pins lost.
    - A motion area more than 50% inside a pin is dropped, so the same thing isn't paid for twice.
 
+### Target size (added 10 Dec)
+
+`TARGET_SIZES` controls detection:
+- **Normal:** 320 px detection, dilate 5×5 ×2, merge margin 4% of the width, pad 15%, up to 6 crops.
+- **Small:** 640 px, area threshold ×0.15, dilate 3×3 ×1, merge margin 0.6%, pad 12%, up to 16 crops.
+
+On the crossroads drone clip, Small gives on average 3.1 separate areas against 2.0, and saves *more* (92.9% against 89.7%), because tight boxes are smaller than group boxes. Small is about 40% slower to process.
+
+### Cost models (added 10 Dec)
+
+- Every look is costed for both families at once (`totals` and `model_costs` in the summary). `Settings.model` picks which family drives the status bar and the headline figure.
+- **Claude:** separate crops, each charged by its size.
+- **Gemini:** fixed tokens per image (`GEMINI_LEVELS`: 280/560/1120/2240). Crops and the overview are packed into one image (`pack_mosaic`), at the lowest level whose budget is at least `full_tokens × packed_pixels / frame_pixels`. That keeps the same detail per token as the baseline, a full frame at `gemini_level` (default high = 1,120).
+- So a Gemini look costs at least 280 tokens, and per-look savings are capped at 75%. Skipped looks still save 100%. The packed image is saved as `lookNNNN_gemini_packed.jpg`.
+- Gemini's native video (70 tokens a frame, low detail) is reported for reference only.
+- Source: aistudio.google.com/docs/media-resolution and /docs/pricing, checked 10 Dec 2026. The docs don't say exactly how large images are downscaled within a level; the "same detail per token" rule is our assumption.
+
+**Look rate:** up to 30 a second in the window, capped at the video's frame rate (`summary.looks_per_second`). Turn off "Save images sent to AI" at high rates (24 looks a second over 60 s is about 1,400 looks).
+
 ### Screen mode (`content_type = "Screen recording…"`)
 
 - Detection runs at 800 px wide with no blur.
@@ -190,7 +209,7 @@ Most valuable first:
    - treat scrolling as a shift, not a new page (phase correlation on the screen)
    - read the cursor position and click events
 9. **On-prem angle (Argo):** report "cameras per GPU" before and after, plus a throughput benchmark of the pre-processor itself (frames per second on a laptop CPU).
-10. **Provider-specific cost models:** add the Gemini (per-frame video tokens, media resolution) and OpenAI (tile or patch) rules, so the baseline matches the provider the user picks.
+10. **More providers:** Claude and Gemini are done. Add OpenAI (tile or patch rules), and a Gemini mode that sends the overview at low detail and only the crops at high, as separate parts.
 11. **Ignore zones drawn by hand:** like pins, but "never send this area" (a TV, a window).
 
 ## 9. Repo and workflow notes
