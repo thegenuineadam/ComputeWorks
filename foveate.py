@@ -309,8 +309,9 @@ class PinTracker:
             w0, h0 = a["size"]
             x0, y0 = max(0, int(cx - w0 / 2)), max(0, int(cy - h0 / 2))
             x1, y1 = min(self.W, int(cx + w0 / 2)), min(self.H, int(cy + h0 / 2))
-            if x1 - x0 < 4 or y1 - y0 < 4:
-                a["lost"] = True
+            at_edge = (cx < 0.3 * w0 or cx > self.W - 0.3 * w0 or cy < 0.3 * h0 or cy > self.H - 0.3 * h0)
+            if x1 - x0 < 4 or y1 - y0 < 4 or at_edge:
+                a["lost"] = True  # its centre reached the edge: it has left the frame
             else:
                 a["box"] = (x0, y0, x1 - x0, y1 - y0)
         return [(a["box"], a["lost"]) for a in self.active]

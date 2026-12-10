@@ -94,6 +94,7 @@ frames[]: r = [[x, y, w, h, state]]  state: 0 still, 1 moving, 2 pinned, 3 pin l
 | Pinned box shrank over time | CSRT's own size estimate drifts | Keep the drawn size, follow the centre |
 | Pin kept "tracking" in a new scene | The tracker latched onto something else | A scene cut marks pins lost |
 | Status text cut off on small videos | Fixed font size | Shrink the font until the text fits |
+| Pin stuck at the frame edge after a car drove out of view | The tracker has nothing left to follow and stays at the border | A pin whose centre comes within 0.3 of its size from the edge is marked lost |
 
 Known limitations:
 - **Flat-colour objects:** CSRT drifts vertically on synthetic flat colours, by about 70 px over 5 s. Textured real objects should be better.
@@ -116,6 +117,20 @@ Known limitations:
 | Screen | 92.1% | 7.4% | 1 (clock ticks every second) |
 | Zoo, 320×240 hand-held | 51.5% | n/a | n/a |
 | Room with person pinned | 88.7% | n/a | n/a |
+
+## 6b. Demo clips tested (10 Dec, CCTV preset, first 90 s)
+
+Top-down or static drone footage works best: the background stays still, the targets are separate, and slight drift is handled by the shake compensation. Licences were not checked, so these are for a private judges' demo only.
+
+| Clip | Saved | Notes |
+|---|---|---|
+| Crossroads Traffic Aerial View, static drone (youtube `Mp6klx9oeZs`, 60 s) | 89.7% | Clean top-down junction, cars and a red bus. Best main demo. Pin a car or the bus. |
+| DJI Spark hovering, static traffic (`sg6oQCPomoY`) | 88.8% | Quieter: 33 of 180 looks skipped, 6 events. Good for showing skips and Next event. |
+| Stanford Aerial Pedestrian Dataset (`c6xQ6iz6wH8`) | 91.3% | Many pedestrians and cyclists, but the dataset's own annotation boxes are drawn into the video |
+| Static roundabout (`EezAoCvNumg`) | 90.1% | Angled view, 7 events; FULL looks in the first 5 s while the drone settles |
+| UK roundabout, Watford (`FjuDBr5YtdA`, 17 s) | 92.0% | Short |
+| Parking garage rooftop CCTV (`u4SzzYX5HoI`) | 96.1% | Watermarked stock preview, 6 events |
+| Busy intersections or roundabouts with constant traffic (`bfc2wsX29zk`, `Xdk0xYfZrA0`) | 51–60% | The drone moves, and something is always changing |
 
 ## 7. Research notes (gathered 10 December 2026; verify before quoting on stage)
 
