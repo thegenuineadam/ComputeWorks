@@ -142,6 +142,7 @@ frames[]: r = [[x, y, w, h, state]]  state: 0 still, 1 moving, 2 pinned, 3 pin l
 | Pin kept "tracking" in a new scene | The tracker latched onto something else | A scene cut marks pins lost |
 | Status text cut off on small videos | Fixed font size | Shrink the font until the text fits |
 | Grey cars on grey tarmac missed (dusk roundabout clip) | MOG2 labels "darker, same colour" pixels as shadow, and we discarded them | Small mode keeps shadow pixels and halves the threshold: 3.2 → 8.0 areas per look. CLAHE contrast boost tested but not enabled (it added doubtful boxes); the option `clahe=True` is in `TARGET_SIZES` |
+| Log-bridge trail-cam videos saved only 47–65% | (a) running water triggered "camera moving", which reset the routine filter, so it never learnt the stream; (b) fades between clips sent 2–4 full frames of blended scenes | Routine areas are left out before the "whole picture changing" check, and that check no longer resets routine learning (only real cuts do). Settle rule: while the picture keeps changing, at most one FULL per `SETTLE_S` (1 s) with GLANCEs between, then one "picture settled" FULL, which also starts a new visit. Log clips rose to 65–71% (watching) and 62–65% (census). ENGINE_VERSION 6 |
 | Pin stuck at the frame edge after a car drove out of view | The tracker has nothing left to follow and stays at the border | A pin whose centre comes within 0.3 of its size from the edge is marked lost |
 
 Known limitations:

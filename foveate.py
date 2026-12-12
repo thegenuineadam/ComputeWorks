@@ -30,7 +30,7 @@ import numpy as np
 
 # Bump this whenever detection or costing changes, so the app can tell that a saved
 # result was made by an older version and should be analysed again.
-ENGINE_VERSION = 5
+ENGINE_VERSION = 6
 
 # --------------------------------------------------------------------------
 # Cost model: how many tokens an image costs.
@@ -421,6 +421,8 @@ PRESENT_DIFF = 25         # a pixel differs from the empty scene by more than th
 PRESENT_FRAC = 0.10       # ...in more than 10% of an area = something is still there
 REF_LEARN = 0.005         # how fast the "empty scene" picture absorbs changes (per frame)
 EVENT_GAP_S = 2.0         # activity separated by less than this counts as one event
+SETTLE_S = 1.0            # while the whole picture keeps changing (a fade, a camera move), send at
+                          # most one full frame per this many seconds, then one when it settles
 
 COLOUR_MOVING = (0, 165, 255)   # orange (OpenCV uses BLUE, GREEN, RED order)
 COLOUR_STILL = (255, 170, 60)   # blue
@@ -436,7 +438,7 @@ def find_events(looks, look_interval_s):
     """Group looks with real activity into events: (start, end) stretches of time."""
     events, cur = [], None
     for lk in looks:
-        if lk["reason"] in ("scene cut", "camera moved to a new view", "new page"):
+        if lk["reason"] in ("scene cut", "camera moved to a new view", "new page", "picture settled"):
             cur = None  # a new scene is always a new event (e.g. the next clip in a trail-cam compilation)
         active = lk.get("n_moving", 0) > 0 or (lk["mode"] == "FULL" and lk["reason"] != "first look")
         if not active:
@@ -579,14 +581,14 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
     routine = RoutineFilter(det_w, det_h, fps, settings.routine_seconds) if settings.routine_filter else None
     pins = PinTracker(settings.pins, W, H)
 
-    def reset_scene(small_img):
+    def reset_scene(small_img, keep_routine=False):
         state["bg"] = new_background_model()
         state["bg"].apply(small_img, learningRate=1.0)  # learn this frame as the "still" scene
         state["ref"] = small_img.astype(np.float32)
         state["ref_grey"] = cv2.cvtColor(small_img, cv2.COLOR_BGR2GRAY).astype(np.float32)
         drift[:] = 0
         regions.clear()
-        if routine:
+        if routine and not keep_routine:
             routine.reset()
 
     def to_det(box):
@@ -644,6 +646,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
     next_look = 0.0
     pending_full, full_reason = True, "first look"
     prev_look_motion = False   # did the previous look have anything moving or present?
+    settle_pending = False     # we held back full frames during a fade or camera move
     last_full_t = -1e9         # when the AI last received a full frame
     last_sent_t = -1e9
     shown_view = np.zeros((H, W, 3), np.uint8)
@@ -719,17 +722,22 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                     _, mask = cv2.threshold(mask, fg_threshold, 255, cv2.THRESH_BINARY)  # drop (or keep) shadows
                     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel3)       # remove speckles
                     mask = cv2.dilate(mask, dilate_k, iterations=ts["dilate"][1])  # join nearby bits
+                    # Leave out routine motion (running water, leaves) before deciding whether the
+                    # whole picture is changing, so a stream doesn't look like a moving camera.
+                    raw_mask = mask
+                    if routine:
+                        mask, routine_cells = routine.apply(raw_mask)
                     if cv2.countNonZero(mask) / mask.size > GLOBAL_MOTION_FRAC:
-                        # Most of the picture is changing (camera panning, zooming, lights).
-                        reset_scene(small)
+                        # Most of the picture is changing (camera panning, zooming, lights). Keep
+                        # what the routine filter has learnt: only a real scene cut resets it.
+                        reset_scene(small, keep_routine=True)
                         steady = small
+                        routine_cells = []
                         pending_full, full_reason = True, "camera moving"
                     else:
                         # slowly update the "empty scene" picture, but only where nothing moves
                         cv2.accumulateWeighted(steady.astype(np.float32), state["ref"], REF_LEARN,
-                                               mask=cv2.bitwise_not(mask))
-                        if routine:
-                            mask, routine_cells = routine.apply(mask)
+                                               mask=cv2.bitwise_not(raw_mask))
                         boxes = boxes_from_mask(mask, ts["pad"], int(ts["margin"] * W), shift=(drift[0], drift[1]))
 
             # ---- 2. Stillness memory ----
@@ -794,12 +802,21 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                     count_reason = "count frame: a visit starts"
                 elif t - last_full_t >= settings.count_frame_seconds:
                     count_reason = "count frame"
-            if pending_full:
+            changing = (pending_full and full_reason in ("camera moving", "most of the frame changing")) or \
+                       (bool(send_boxes) and crop_area > FULL_IF_CROPS_OVER * W * H)
+            if changing and not screen and t - last_full_t < SETTLE_S:
+                # The whole picture is still changing (a fade between clips, a camera move): a
+                # blurry overview is enough until it settles, then the AI gets one sharp frame.
+                mode, reason = "GLANCE", "picture still changing"
+                settle_pending = True
+            elif pending_full:
                 mode, reason = "FULL", full_reason
             elif count_reason:
                 mode, reason = "FULL", count_reason
             elif send_boxes and crop_area > FULL_IF_CROPS_OVER * W * H:
                 mode, reason = "FULL", "most of the frame changing"
+            elif settle_pending:
+                mode, reason = "FULL", "picture settled"
             elif send_boxes:
                 mode = "FOCUS"
                 parts = []
@@ -817,6 +834,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
             prev_look_motion = n_motion > 0
             if mode == "FULL":
                 last_full_t = t
+                settle_pending = False
 
             images = []  # (name, image) pairs that would be sent to the AI
             ctx = cv2.resize(frame, (ctx_w, ctx_h), interpolation=cv2.INTER_AREA)
