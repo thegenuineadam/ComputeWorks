@@ -27,6 +27,10 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+# Bump this whenever detection or costing changes, so the app can tell that a saved
+# result was made by an older version and should be analysed again.
+ENGINE_VERSION = 4
+
 # --------------------------------------------------------------------------
 # Cost model: how many tokens an image costs.
 # Claude's published rule: tokens = ceil(width/28) * ceil(height/28), after the
@@ -889,7 +893,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
         "active_pct": round(100 * active_s / duration, 1) if duration else 0.0,
         "settings": asdict(settings),
     }
-    meta = {"source": str(src), "title": title or src.stem, "original": orig_path.name,
+    meta = {"engine_version": ENGINE_VERSION, "source": str(src), "title": title or src.stem, "original": orig_path.name,
             "ai_view": ai_path.name, "bar_height": bar_h, "summary": summary, "looks": looks,
             "events": events, "frames": frames_meta}
     meta_path = out_dir / "meta.json"
@@ -906,5 +910,7 @@ def load_result(meta_path: Path) -> dict:
     meta["original_path"] = str(out_dir / meta["original"])
     meta["ai_view_path"] = str(out_dir / meta["ai_view"])
     meta.setdefault("events", [])
+    meta.setdefault("engine_version", 0)
+    meta["is_outdated"] = meta["engine_version"] < ENGINE_VERSION
     meta.setdefault("title", Path(meta["source"]).stem)
     return meta

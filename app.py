@@ -390,7 +390,7 @@ class MainWindow(QMainWindow):
         self.pin_btn.toggled.connect(self.toggle_pin_mode)
         self.clear_pins_btn = QPushButton("Clear pins")
         self.clear_pins_btn.clicked.connect(self.clear_pins)
-        self.reanalyse_btn = QPushButton("Re-analyse with pins")
+        self.reanalyse_btn = QPushButton("Re-analyse")
         self.reanalyse_btn.clicked.connect(self.reanalyse)
         self.pins_lbl = QLabel("No pinned objects.")
         for w in (self.pin_btn, self.clear_pins_btn, self.reanalyse_btn, self.pins_lbl):
@@ -500,11 +500,14 @@ class MainWindow(QMainWindow):
         saved = OUTPUTS / DEMO_DIR / "meta.json"
         if saved.exists():
             try:
-                self.load_result(foveate.load_result(saved))
-                self.status.setText("Demo loaded from the saved result (no download needed).")
-                return
+                result = foveate.load_result(saved)
+                if not result["is_outdated"]:
+                    self.load_result(result)
+                    self.status.setText("Demo loaded from the saved result (no download needed).")
+                    return
+                # made by an older version of the app: analyse it again with the current settings
             except Exception:
-                pass  # damaged or old result: analyse again below
+                pass  # damaged result: analyse again below
         self.preset.setCurrentText(DEMO_PRESET)
         self.clear_pins()
         self._start(DEMO_URL, True, title=DEMO_TITLE, out_name=DEMO_DIR)
@@ -569,7 +572,7 @@ class MainWindow(QMainWindow):
             self.pins_lbl.setText("No pinned objects.")
         else:
             starts = ", ".join(f"{p['frame'] / self.fps:.1f} s" for p in self.pins)
-            self.pins_lbl.setText(f"{len(self.pins)} pinned (from {starts}). Press 'Re-analyse with pins' to apply.")
+            self.pins_lbl.setText(f"{len(self.pins)} pinned (from {starts}). Press 'Re-analyse' to apply.")
 
     # ---- showing a result ----
     def load_result(self, result: dict):
@@ -591,7 +594,11 @@ class MainWindow(QMainWindow):
         self._update_pins_label()
         if self.pins:
             self.pins_lbl.setText(f"{len(self.pins)} pinned object(s) in this result.")
-        self.status.setText(f"Ready: {result.get('title')}")
+        if result.get("is_outdated"):
+            self.status.setText(f"Ready: {result.get('title')}. Made by an older version of the app: "
+                                "press 'Re-analyse' to update it.")
+        else:
+            self.status.setText(f"Ready: {result.get('title')}")
         self.show_stats(s)
         self.seek(0)
 

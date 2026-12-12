@@ -100,6 +100,7 @@ Looks with moving areas (state 1), or a FULL that isn't the first look, are grou
 - **Run demo:** loads `outputs/demo_crossroads/meta.json` if it exists; otherwise it downloads and analyses `DEMO_URL` with `DEMO_PRESET`.
 - **Live costs:** the headline and table are recalculated in the GUI from `summary.model_costs` tokens, so changing Model, price or Cameras updates them instantly without re-analysing.
 - **Older results:** results without `model_costs` fall back to a simple headline.
+- **Version stamp:** `ENGINE_VERSION` in `foveate.py` (currently 4) is saved in each `meta.json`. Bump it whenever detection or costing changes. Run demo re-analyses an outdated demo result automatically, and opening any outdated result shows a "press Re-analyse" note.
 
 ## 4. `meta.json` format
 
