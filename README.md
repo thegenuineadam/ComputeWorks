@@ -1,8 +1,8 @@
-# Foveated Vision
+# Pay Per Pixel
 
-**An AI that watches video the way a human eye does: a blurry glance at the whole scene, and sharp focus only where something is happening.**
+**A layer that sits between your cameras and the AI. It decides what the AI actually needs to see, so you only pay for the pixels that matter.**
 
-Built for the ComputeWorks hackathon, Track 1 (Stop Wasting Compute).
+Originally called "Foveated Vision", because it works like the human eye: a blurry glance at the whole scene, and sharp focus only where something is happening. Built for the ComputeWorks hackathon, Track 1 (Stop Wasting Compute).
 
 The app itself calls no AI model and needs no API key. Everything runs locally with OpenCV, and the token and cost figures are estimates.
 
@@ -71,11 +71,14 @@ python app.py
 
 ### Using it
 
-1. Pick a **Use case** preset: CCTV / care home, Drone / top-down (small targets), Search long footage, or UI test recording. Or set things yourself. Choose the **Model** whose prices drive the headline figure.
+**Quickest start:** press **Run demo**. The first time, it downloads and analyses a top-down drone clip of a crossroads. After that, it opens the saved result instantly, with no Wi-Fi needed.
+
+1. Pick a **Use case** preset: Drone / top-down (small targets), CCTV / care home, Search long footage, or UI test recording. Choose the **Model** whose prices drive the headline figure (default: Claude Haiku 5.5, a realistic cheap choice). Everything else is under **Advanced settings**.
 2. Paste a YouTube link and press **Download & analyse**, or use **Open video file…**.
 3. Watch the original and "what the AI receives" side by side. The coloured **timeline** shows every look: green full, orange focus, purple pinned only, grey glance, dark skipped. Click it to jump, or use **Next event** / **Previous event**.
 4. To pin something: pause, press **Pin an object…**, drag a box around it on the left video, then press **Re-analyse with pins**.
 5. **Open saved result…** reopens an earlier analysis without redoing it.
+6. Under the videos, set **Cameras** to the size of a customer's site. The headline and table show monthly costs per camera and for the whole site, and update as soon as you change the model or the camera count.
 
 **Test videos** (useful offline, or as a backup demo):
 

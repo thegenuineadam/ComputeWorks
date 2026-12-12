@@ -1,4 +1,4 @@
-"""The foveated-vision engine.
+"""The Pay Per Pixel engine (originally "Foveated Vision").
 
 It decides, for each moment of a video, how much of the picture an AI vision
 model needs to see:
@@ -84,7 +84,7 @@ MODELS = {
     "Gemini 3.1 Flash-Lite": ("gemini", 0.25),
     "Gemini 3.1 Pro (preview)": ("gemini", 2.00),
 }
-DEFAULT_MODEL = "Claude Opus 5.5"
+DEFAULT_MODEL = "Claude Haiku 5.5"  # a realistic, cheap choice for always-on cameras
 
 
 def gemini_tokens_for(pixels: int, full_pixels: int, baseline_level: str = "high") -> int:
@@ -168,7 +168,7 @@ class Settings:
     sensitivity: str = "Medium"
     context_width: int = 224        # width in pixels of the blurry whole-scene glance
     token_tier: str = DEFAULT_TIER
-    price_per_million: float = 4.0  # $ per million input tokens for `model` (list price by default)
+    price_per_million: float = MODELS[DEFAULT_MODEL][1]  # $ per million input tokens for `model`
     save_payload: bool = True       # save the exact images the AI would receive
     content_type: str = CONTENT_TYPES[0]
     routine_filter: bool = True     # ignore areas that move all the time (fans, trees, flicker)

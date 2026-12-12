@@ -1,8 +1,8 @@
-"""Foveated Vision: desktop demo app.
+"""Pay Per Pixel: desktop demo app (originally called Foveated Vision).
 
-Paste a YouTube link (or open a video file). The app works out what an AI vision
-model actually needs to see, and plays the original video next to "what the AI
-receives", with the cost saving. You can pin an object so it stays in focus, and
+A layer that sits between your video and an AI vision model. Paste a YouTube link
+(or open a video file). The app works out what the AI actually needs to see, and
+plays the original video next to "what the AI receives", with the cost saving. You can pin an object so it stays in focus, and
 jump between moments of activity on the timeline.
 
 No AI model is called: everything runs locally. Costs are estimates.
@@ -32,6 +32,11 @@ import youtube
 APP_DIR = Path(__file__).resolve().parent
 DOWNLOADS = APP_DIR / "downloads"
 OUTPUTS = APP_DIR / "outputs"
+DEMO_URL = "https://www.youtube.com/watch?v=Mp6klx9oeZs"  # top-down static drone over a crossroads
+DEMO_TITLE = "Demo: crossroads from a drone"
+DEMO_DIR = "demo_crossroads"
+DEMO_PRESET = "Drone / top-down (small targets)"
+DAYS_PER_MONTH = 30
 MODE_QCOLOURS = {"SKIP": QColor("#333333"), "GLANCE": QColor("#8a8a8a"),
                  "FOCUS": QColor("#e8a33c"), "FULL": QColor("#4caf50"), "PIN": QColor("#c050dc")}
 
@@ -48,9 +53,11 @@ class Worker(QThread):
     done = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, source: str, is_url: bool, settings: foveate.Settings, title: str | None = None):
+    def __init__(self, source: str, is_url: bool, settings: foveate.Settings, title: str | None = None,
+                 out_name: str | None = None):
         super().__init__()
         self.source, self.is_url, self.settings, self.title = source, is_url, settings, title
+        self.out_name = out_name
         self._cancel = False
 
     def cancel(self):
@@ -62,11 +69,12 @@ class Worker(QThread):
                 self.progress.emit(0, "Downloading from YouTube…")
                 path, title = youtube.download(
                     self.source, DOWNLOADS, progress=lambda f, m: self.progress.emit(int(f * 25), m))
+                title = self.title or title
                 start, span = 25, 75
             else:
                 path, title = Path(self.source), self.title or Path(self.source).stem
                 start, span = 0, 100
-            out_dir = OUTPUTS / safe_name(title)
+            out_dir = OUTPUTS / (self.out_name or safe_name(title))
             result = foveate.process_video(
                 path, out_dir, self.settings, title=title,
                 progress=lambda f, m: self.progress.emit(start + int(f * span), m),
@@ -207,7 +215,7 @@ class Timeline(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Foveated Vision: only show the AI what matters")
+        self.setWindowTitle("Pay Per Pixel: only pay for the pixels that matter")
         self.resize(1400, 900)
         self.worker = None
         self.result = None
@@ -233,11 +241,15 @@ class MainWindow(QMainWindow):
         self.file_btn.clicked.connect(self.start_file)
         self.prev_btn = QPushButton("Open saved result…")
         self.prev_btn.clicked.connect(self.open_saved)
+        self.demo_btn = QPushButton("Run demo")
+        self.demo_btn.setToolTip("The crossroads drone clip with the drone preset. The first time it downloads "
+                                 "and analyses it; after that it opens the saved result instantly (no Wi-Fi needed).")
+        self.demo_btn.clicked.connect(self.run_demo)
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.clicked.connect(self.cancel)
         self.cancel_btn.setEnabled(False)
         row.addWidget(self.url, 1)
-        for b in (self.go_btn, self.file_btn, self.prev_btn, self.cancel_btn):
+        for b in (self.go_btn, self.file_btn, self.prev_btn, self.demo_btn, self.cancel_btn):
             row.addWidget(b)
         layout.addLayout(row)
 
@@ -278,25 +290,41 @@ class MainWindow(QMainWindow):
                                  "Price per million input tokens, in US dollars (list price for the chosen model)")
         self.price.setPrefix("$")
         self.model.currentTextChanged.connect(lambda m: self.price.setValue(foveate.MODELS[m][1]))
+        self.price.valueChanged.connect(lambda _: self.refresh_stats())
         self.payload_chk = QCheckBox("Save images sent to AI")
         self.payload_chk.setChecked(True)
         self.payload_chk.setToolTip("Save every image the AI would receive into the output folder. "
                                     "Turn off at high look rates to save time and disk space.")
 
-        srow1, srow2 = QHBoxLayout(), QHBoxLayout()
-        for target, items in [(srow1, [("Use case", self.preset), ("Content", self.content),
-                                       ("AI looks per second", self.looks), ("Analyse first", self.max_s),
-                                       ("Stillness memory (s)", self.hold), ("Heartbeat (s)", self.heart)]),
-                              (srow2, [("Target size", self.target), ("Sensitivity", self.sens), (None, self.routine_chk),
-                                       ("Model", self.model), ("$ / M tokens", self.price), (None, self.payload_chk)])]:
-            for label, w in items:
-                if label:
-                    target.addWidget(QLabel(label))
-                target.addWidget(w)
-                target.addSpacing(8)
-            target.addStretch(1)
-        layout.addLayout(srow1)
-        layout.addLayout(srow2)
+        self.payload_chk.setChecked(False)
+        self.adv_btn = QPushButton("Advanced settings ▸")
+        self.adv_btn.setCheckable(True)
+        self.adv_btn.toggled.connect(self.toggle_advanced)
+
+        main_row = QHBoxLayout()
+        for label, w in [("Use case", self.preset), ("Model", self.model), ("Target size", self.target),
+                         ("AI looks per second", self.looks)]:
+            main_row.addWidget(QLabel(label))
+            main_row.addWidget(w)
+            main_row.addSpacing(10)
+        main_row.addWidget(self.adv_btn)
+        main_row.addStretch(1)
+        layout.addLayout(main_row)
+
+        self.advanced = QWidget()
+        adv_row = QHBoxLayout(self.advanced)
+        adv_row.setContentsMargins(0, 0, 0, 0)
+        for label, w in [("Content", self.content), ("Analyse first", self.max_s),
+                         ("Keep watching stopped things (s)", self.hold), ("Blurry check every (s)", self.heart),
+                         ("Motion sensitivity", self.sens), (None, self.routine_chk), ("$ / M tokens", self.price),
+                         (None, self.payload_chk)]:
+            if label:
+                adv_row.addWidget(QLabel(label))
+            adv_row.addWidget(w)
+            adv_row.addSpacing(8)
+        adv_row.addStretch(1)
+        self.advanced.setVisible(False)
+        layout.addWidget(self.advanced)
 
         # --- progress ---
         prow = QHBoxLayout()
@@ -310,11 +338,14 @@ class MainWindow(QMainWindow):
         # --- the two videos ---
         vgrid = QGridLayout()
         t1 = QLabel("<b>Original video</b>")
-        t2 = QLabel("<b>What the AI receives</b>  "
-                    "<span style='color:#e8a33c'>■ moving</span>  "
-                    "<span style='color:#3caaff'>■ stopped, still watched</span>  "
-                    "<span style='color:#c050dc'>■ pinned</span>  "
-                    "<span style='color:#999'>□ ignored routine motion · dim = blurry glance</span>")
+        t2 = QLabel("<b>What the AI receives</b> &nbsp;"
+                    "<span style='color:#e8a33c'>■ moving</span> "
+                    "<span style='color:#3caaff'>■ stopped</span> "
+                    "<span style='color:#c050dc'>■ pinned</span> "
+                    "<span style='color:#999'>□ ignored</span>")
+        t2.setToolTip("Orange: moving. Blue: stopped but still there, so still watched. Purple: pinned by you. "
+                      "Grey outline: routine motion we ignore (fans, trees). The dim background is the cheap "
+                      "blurry overview. The picture only updates when the AI looks.")
         self.left = VideoPane("The original video will play here")
         self.left.box_drawn.connect(self.add_pin)
         self.right = VideoPane("What the AI receives will play here")
@@ -372,10 +403,27 @@ class MainWindow(QMainWindow):
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         layout.addWidget(line)
+        cam_row = QHBoxLayout()
+        cam_row.addWidget(QLabel("Cameras:"))
+        self.cameras = QSpinBox()
+        self.cameras.setRange(1, 100000)
+        self.cameras.setValue(100)
+        self.cameras.setToolTip("How many cameras like this one a customer runs. The costs below scale with it.")
+        self.cameras.valueChanged.connect(lambda _: self.refresh_stats())
+        cam_row.addWidget(self.cameras)
+        cam_row.addWidget(QLabel("<span style='color:#888'>Costs are per month (30 days), at the chosen look rate, "
+                                 "using list prices. Change the Model or Cameras to compare instantly.</span>"))
+        cam_row.addStretch(1)
+        layout.addLayout(cam_row)
         self.stats = QLabel("")
         self.stats.setTextFormat(Qt.RichText)
         self.stats.setWordWrap(True)
         layout.addWidget(self.stats)
+        self.model.currentTextChanged.connect(lambda _: self.refresh_stats())
+
+        # sensible starting point for the demo
+        self.model.setCurrentText(foveate.DEFAULT_MODEL)
+        self.preset.setCurrentText(DEMO_PRESET)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.next_frame)
@@ -410,7 +458,7 @@ class MainWindow(QMainWindow):
             save_payload=self.payload_chk.isChecked(), pins=[dict(p) for p in self.pins])
 
     def _busy(self, busy: bool):
-        for w in (self.go_btn, self.file_btn, self.prev_btn, self.url, self.reanalyse_btn, self.pin_btn):
+        for w in (self.go_btn, self.file_btn, self.prev_btn, self.demo_btn, self.url, self.reanalyse_btn, self.pin_btn):
             w.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
 
@@ -443,6 +491,24 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 QMessageBox.warning(self, "Could not open result", str(e))
 
+    def toggle_advanced(self, on: bool):
+        self.advanced.setVisible(on)
+        self.adv_btn.setText("Advanced settings ▾" if on else "Advanced settings ▸")
+
+    def run_demo(self):
+        """Open the saved demo result if there is one; otherwise download and analyse it."""
+        saved = OUTPUTS / DEMO_DIR / "meta.json"
+        if saved.exists():
+            try:
+                self.load_result(foveate.load_result(saved))
+                self.status.setText("Demo loaded from the saved result (no download needed).")
+                return
+            except Exception:
+                pass  # damaged or old result: analyse again below
+        self.preset.setCurrentText(DEMO_PRESET)
+        self.clear_pins()
+        self._start(DEMO_URL, True, title=DEMO_TITLE, out_name=DEMO_DIR)
+
     def reanalyse(self):
         if not self.result:
             return
@@ -450,14 +516,14 @@ class MainWindow(QMainWindow):
         if not Path(src).exists():
             QMessageBox.warning(self, "Source missing", f"The original video is no longer at:\n{src}")
             return
-        self._start(src, False, title=self.result.get("title"))
+        self._start(src, False, title=self.result.get("title"), out_name=Path(self.result["out_dir"]).name)
 
-    def _start(self, source: str, is_url: bool, title: str | None = None):
+    def _start(self, source: str, is_url: bool, title: str | None = None, out_name: str | None = None):
         self.stop_playback()
         self.pin_btn.setChecked(False)
         self._busy(True)
         self.bar.setValue(0)
-        self.worker = Worker(source, is_url, self.settings(), title=title)
+        self.worker = Worker(source, is_url, self.settings(), title=title, out_name=out_name)
         self.worker.progress.connect(lambda p, m: (self.bar.setValue(p), self.status.setText(m)))
         self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
@@ -530,45 +596,65 @@ class MainWindow(QMainWindow):
         self.seek(0)
 
     def show_stats(self, s: dict):
+        self._summary = s
+        self.refresh_stats()
+
+    def refresh_stats(self):
+        s = getattr(self, "_summary", None)
+        if not s:
+            return
         m = s["modes"]
         looks = max(s["looks"], 1)
         dur = s["duration_s"]
-        events = s.get("events", 0)
-        model = s.get("model", "Claude Opus 5.5")
         lps = s.get("looks_per_second", s["settings"]["looks_per_second"])
-        text = (
-            f"<span style='font-size:20px'><b>{s['saved_pct']:.0f}% fewer image tokens</b></span>"
-            f" on {model} &nbsp; ({s['baseline_tokens']:,} → {s['foveated_tokens']:,} for {dur:.0f} s of video,"
-            f" {s['width']}×{s['height']}, AI looking {lps:g}× per second)<br>"
-            f"Pixels sent: <b>{s['pixels_sent_pct']:.0f}%</b> of every full frame. &nbsp;"
-            f"Looks: <b>{m['FULL']}</b> full · <b>{m['FOCUS']}</b> focused · <b>{m['GLANCE']}</b> glance · "
-            f"<b>{m['SKIP']}</b> skipped ({100 * m['SKIP'] / looks:.0f}% of the time the AI wasn't called). &nbsp;"
-            f"Activity: <b>{events}</b> event(s), {s.get('active_seconds', 0):.0f} s of {dur:.0f} s "
-            f"({s.get('active_pct', 0):.0f}%).")
-        costs = s.get("model_costs")
-        if costs:
-            rows = "".join(
-                f"<tr><td>{'<b>' if c['model'] == model else ''}{c['model']}{'</b>' if c['model'] == model else ''}</td>"
-                f"<td align='right'>${c['price_per_million']:.2f}</td>"
-                f"<td align='right'>${c['baseline_cost_per_day']:,.2f}</td>"
-                f"<td align='right'><b>${c['foveated_cost_per_day']:,.2f}</b></td>"
-                f"<td align='right'>{c['saved_pct']:.0f}%</td></tr>" for c in costs)
-            text += (
-                "<table cellspacing='0' cellpadding='3' style='margin-top:4px'>"
-                "<tr><th align='left'>Cost for one camera, 24 hours</th><th>$ / M tokens</th>"
-                "<th>Every full frame</th><th>Foveated</th><th>Saved</th></tr>"
-                f"{rows}</table>"
-                f"<span style='color:#888'>No AI is called: these are estimates. Claude charges by image size "
-                f"(ceil(w/28)×ceil(h/28); {s.get('claude_full_frame_tokens', s['full_frame_tokens']):,} tokens a full frame), "
-                f"so crops go as separate images. Gemini charges a fixed amount per image "
-                f"({s.get('gemini_full_frame_tokens', 1120):,} for a full frame at high detail, 280 minimum), "
-                f"so each look's crops are packed into one image. For reference, Gemini's own video input "
-                f"would be {s.get('gemini_native_video_tokens', 0):,} tokens at 70 a frame, but at low detail.</span>")
-        else:
-            text += (f"<br>Estimated cost for one camera running 24 hours at ${s['settings']['price_per_million']:g} "
-                     f"per million tokens: <b>${s['baseline_cost_per_day']:,.2f}</b> every-frame vs "
-                     f"<b>${s['foveated_cost_per_day']:,.2f}</b> foveated.")
-        self.stats.setText(text)
+        n_cams = self.cameras.value()
+        model = self.model.currentText()
+        costs = {c["model"]: c for c in s.get("model_costs", [])}
+
+        def money(x):
+            return f"${x:,.0f}" if x >= 100 else f"${x:,.2f}"
+
+        info = (f"{s['width']}×{s['height']}, {dur:.0f} s analysed, AI looking {lps:g}× a second. "
+                f"Pixels sent: <b>{s['pixels_sent_pct']:.0f}%</b>. Looks: {m['FULL']} full · {m['FOCUS']} focused · "
+                f"{m['GLANCE']} glance · <b>{m['SKIP']} skipped</b> ({100 * m['SKIP'] / looks:.0f}%). "
+                f"Events: {s.get('events', 0)}.")
+        if model in costs:
+            # Price for the chosen model follows the price box, others use list prices
+            c = dict(costs[model])
+            per_day = 86400 / dur if dur else 0
+            pr = self.price.value() / 1e6
+            base_m = c["baseline_tokens"] * pr * per_day * DAYS_PER_MONTH
+            fov_m = c["foveated_tokens"] * pr * per_day * DAYS_PER_MONTH
+            head = (f"<span style='font-size:22px'><b>{c['saved_pct']:.0f}% cheaper</b></span> on {model}"
+                    f" &nbsp;·&nbsp; one camera: {money(base_m)} → <b>{money(fov_m)}</b> a month"
+                    f" &nbsp;·&nbsp; {n_cams:,} cameras: {money(base_m * n_cams)} → <b>{money(fov_m * n_cams)}</b> a month"
+                    f" (<b>saves {money((base_m - fov_m) * n_cams)}</b>)")
+            rows = []
+            for name, c2 in costs.items():
+                p2 = self.price.value() if name == model else c2["price_per_million"]
+                b = c2["baseline_tokens"] * p2 / 1e6 * per_day * DAYS_PER_MONTH
+                f = c2["foveated_tokens"] * p2 / 1e6 * per_day * DAYS_PER_MONTH
+                bold = ("<b>", "</b>") if name == model else ("", "")
+                rows.append(f"<tr><td>{bold[0]}{name}{bold[1]}</td><td align='right'>${p2:.2f}</td>"
+                            f"<td align='right'>{money(b)}</td><td align='right'><b>{money(f)}</b></td>"
+                            f"<td align='right'>{c2['saved_pct']:.0f}%</td>"
+                            f"<td align='right'>{money((b - f) * n_cams)}</td></tr>")
+            table = ("<table cellspacing='0' cellpadding='2' style='margin-top:4px'>"
+                     "<tr><th align='left'>Model</th><th>$ / M tokens</th><th>Every full frame<br>(1 camera / month)</th>"
+                     "<th>Pay Per Pixel<br>(1 camera / month)</th><th>Saved</th>"
+                     f"<th>Saving for {n_cams:,} cameras<br>(per month)</th></tr>{''.join(rows)}</table>")
+            self.stats.setText(f"{head}<br><span style='color:#555'>{info}</span>{table}"
+                               "<span style='color:#888'>Estimates only: no AI is called. Hover here for how costs are worked out.</span>")
+        else:  # results saved by an older version of the app
+            self.stats.setText(f"<span style='font-size:22px'><b>{s['saved_pct']:.0f}% fewer image tokens</b></span><br>{info}"
+                               "<br><span style='color:#888'>Re-analyse this video to see the model comparison.</span>")
+        self.stats.setToolTip(
+            "Claude charges by image size (ceil(w/28) × ceil(h/28) tokens after resizing), so crops are sent as "
+            f"separate images: {s.get('claude_full_frame_tokens', s['full_frame_tokens']):,} tokens a full frame here.\n"
+            "Gemini charges a fixed amount per image (280 to 2,240 tokens by detail level), so each look's crops are "
+            f"packed into one image: {s.get('gemini_full_frame_tokens', 1120):,} tokens a full frame at high detail, 280 minimum.\n"
+            f"Gemini's own video input would be {s.get('gemini_native_video_tokens', 0):,} tokens (70 a frame) but at low detail.\n"
+            "Only images sent to the AI are counted, not the AI's written answers. Prices checked 10 Dec 2026.")
 
     def _read_pair(self):
         ok1, f1 = self.caps[0].read()

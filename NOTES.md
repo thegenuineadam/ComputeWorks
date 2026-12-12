@@ -1,4 +1,4 @@
-# Foveated Vision: working notes
+# Pay Per Pixel (originally Foveated Vision): working notes
 
 Design notes, lessons learnt and the ideas backlog, kept so that work can continue
 if the original chat history is lost. Last updated 10 December 2026, before the
@@ -10,6 +10,15 @@ ComputeWorks hackathon on Saturday 12 December 2026.
 - **Format:** build 11:30 to 17:30, one-sentence idea checkpoint at 11:15, then a 5-minute live demo and Q&A. A backup recording is recommended.
 - **Judges** (from the public event page): two from Argo Compute, which builds on-prem GPU infrastructure for enterprises (one an ex-quant), one from Google Cloud AI go-to-market, and one from Centerview Partners. They will care about hard numbers, real deployment pain, and a market.
 - **Board sentence (draft):** "Our video AI sees like a human eye: a blurry glance at the whole scene and sharp focus only where something happens. It's around 90% cheaper on fixed cameras and screen recordings, and it reads details a downscaled frame misses."
+
+## 1b. Name and pitch (12 Dec)
+
+- **Renamed to "Pay Per Pixel".** The repo folder, module names (`foveate.py`) and GitHub repo name keep the old naming.
+- **One-line description:** "A layer that sits between your cameras and the AI. It decides what the AI actually needs to see, so you only pay for the pixels that matter."
+- **Realistic costs, not worst cases.** Nobody runs Opus on every frame all day. The default model is Claude Haiku 5.5 ($0.10 per million tokens), and the UI shows costs per camera per month (30 days) plus a Cameras box for site totals.
+- **Demo-clip numbers** (drone preset, 2 looks a second, 100 cameras):
+  - Haiku: $624 → $44 per camera per month, saving about $58k a month across the site
+  - Gemini 3.8 Flash: $4,384 → $1,059 per camera per month
 
 ## 2. What the app does (no AI is called)
 
@@ -84,6 +93,13 @@ On the crossroads drone clip, Small gives on average 3.1 separate areas against 
 ### Events
 
 Looks with moving areas (state 1), or a FULL that isn't the first look, are grouped into events. Gaps shorter than 2 s join two looks into one event. The summary reports the event count and active seconds. The GUI timeline shows them, with Next and Previous buttons.
+
+### GUI layout (12 Dec)
+
+- **Main row:** Use case, Model, Target size, AI looks per second, and an Advanced settings toggle (hidden by default). Advanced holds content type, analyse length, stillness hold, heartbeat, sensitivity, routine filter, price, and "Save images sent to AI" (off by default).
+- **Run demo:** loads `outputs/demo_crossroads/meta.json` if it exists; otherwise it downloads and analyses `DEMO_URL` with `DEMO_PRESET`.
+- **Live costs:** the headline and table are recalculated in the GUI from `summary.model_costs` tokens, so changing Model, price or Cameras updates them instantly without re-analysing.
+- **Older results:** results without `model_costs` fall back to a simple headline.
 
 ## 4. `meta.json` format
 
