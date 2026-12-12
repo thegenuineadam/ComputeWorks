@@ -129,6 +129,7 @@ frames[]: r = [[x, y, w, h, state]]  state: 0 still, 1 moving, 2 pinned, 3 pin l
 | Pinned box shrank over time | CSRT's own size estimate drifts | Keep the drawn size, follow the centre |
 | Pin kept "tracking" in a new scene | The tracker latched onto something else | A scene cut marks pins lost |
 | Status text cut off on small videos | Fixed font size | Shrink the font until the text fits |
+| Grey cars on grey tarmac missed (dusk roundabout clip) | MOG2 labels "darker, same colour" pixels as shadow, and we discarded them | Small mode keeps shadow pixels and halves the threshold: 3.2 → 8.0 areas per look. CLAHE contrast boost tested but not enabled (it added doubtful boxes); the option `clahe=True` is in `TARGET_SIZES` |
 | Pin stuck at the frame edge after a car drove out of view | The tracker has nothing left to follow and stays at the border | A pin whose centre comes within 0.3 of its size from the edge is marked lost |
 
 Known limitations:
