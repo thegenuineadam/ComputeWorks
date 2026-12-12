@@ -39,7 +39,8 @@ The baseline is "send the full frame every time the AI looks". Every result show
 
 - **Claude** charges by image size: `tokens = ceil(width / 28) × ceil(height / 28)`, after the image is shrunk to fit the model's limits (current models: 2,576 px long edge and 4,784 tokens). Small crops are cheap, so they're sent as separate images.
 - **Gemini** (3.x and 4.x) charges a **fixed amount per image**, set by its "media resolution": 280 tokens (low), 560 (medium), 1,120 (high, the default) or 2,240 (ultra). Separate crops would cost more than the full frame. So each look's overview and crops are **packed into one image**, at the lowest detail level that keeps them as sharp as the full frame. A look therefore never costs less than 280 tokens, and that's why Gemini savings top out around 75%, plus whatever the skipped looks save.
-- Gemini's own video input costs only 70 tokens a frame, but at low detail. The app shows that figure for reference.
+- **Gemini's own video input** (checked 12 Dec 2026) is 66 tokens a frame at low detail (the default) or 258 at high detail, at 1 frame a second by default, plus 32 tokens a second of audio. It's cheaper than sending frames as images, but low detail. When a Gemini model is chosen, the cost-per-video table shows it as a reference. On Gemini, Pay Per Pixel costs about the same as its high-detail video input, and its value is sharp detail on what matters plus skipped empty stretches. Claude has no video input, and OpenAI documents image input only, so frames are sent as images. That's where the saving is largest.
+- **Cost per video:** the results show what a 1, 5, 10 and 60-minute video would cost on the chosen model, both every-frame and with Pay Per Pixel, with the money saved.
 
 Prices were checked on 10 December 2026. The app saves the exact images it would send, including Gemini's packed image, in `outputs/<video>/payload/`.
 
@@ -78,7 +79,8 @@ python app.py
 3. Watch the original and "what the AI receives" side by side. The coloured **timeline** shows every look: green full, orange focus, purple pinned only, grey glance, dark skipped. Click it to jump, or use **Next event** / **Previous event**.
 4. To pin something: pause, press **Pin an object…**, drag a box around it on the left video, then press **Re-analyse**.
 5. **Open saved result…** reopens an earlier analysis without redoing it.
-6. Under the videos, set **Cameras** to the size of a customer's site. The headline and table show monthly costs per camera and for the whole site, and update as soon as you change the model or the camera count.
+6. **Make storyboard for chat** turns the video into a few picture sheets (one clean tile per visit, labelled with its time) plus `prompt.txt`, for chatbots that can't watch video. Attach the pictures to Claude.ai or ChatGPT and paste the prompt. A 3-minute log-bridge video became 4 pictures, about 98.5% fewer Claude tokens than every look as a full frame.
+7. Under the videos, set **Cameras** to the size of a customer's site. The headline and table show monthly costs per camera and for the whole site, and update as soon as you change the model or the camera count.
 
 **Test videos** (useful offline, or as a backup demo):
 

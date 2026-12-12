@@ -30,7 +30,7 @@ import numpy as np
 
 # Bump this whenever detection or costing changes, so the app can tell that a saved
 # result was made by an older version and should be analysed again.
-ENGINE_VERSION = 6
+ENGINE_VERSION = 7
 
 # --------------------------------------------------------------------------
 # Cost model: how many tokens an image costs.
@@ -78,6 +78,11 @@ def image_tokens(width: int, height: int, tier: str = DEFAULT_TIER) -> int:
 # checked 10 Dec 2026). Video frames sent as video cost 70 tokens each (280 at high).
 GEMINI_LEVELS = {"low": 280, "medium": 560, "high": 1120, "ultra_high": 2240}
 GEMINI_VIDEO_FRAME_TOKENS = 70
+# Gemini's own video input (aistudio.google.com/docs/video-understanding, checked 12 Dec 2026):
+# 66 tokens a frame at low detail (the default), 258 at higher detail, 1 frame a second by
+# default (adjustable up to 24), plus 32 tokens a second of audio.
+GEMINI_VIDEO_TOKENS_PER_FRAME = {"low": 66, "high": 258}
+GEMINI_VIDEO_AUDIO_TOKENS_PER_S = 32
 
 # Models to compare: (token rule, list price in $ per million input tokens).
 # Prices checked 10 Dec 2026 (Anthropic and Google pricing pages).
@@ -485,14 +490,81 @@ def write_visit_log(out_dir: Path, video_path: Path, looks, events, frames_meta,
                      "duration_s": round(e["end_t"] - e["start_t"], 1), "looks": len(inside),
                      "most_areas_at_once": max(lk.get("n_motion", 0) for lk in inside),
                      "count_frames": sum(1 for lk in inside if lk["reason"].startswith("count frame")),
-                     "picture": image})
+                     "picture": image, "frame": best["frame"]})
     cap.release()
     with open(out_dir / "visits.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["visit", "start_s", "end_s", "duration_s", "looks",
-                                          "most_areas_at_once", "count_frames", "picture"])
+                                          "most_areas_at_once", "count_frames", "picture", "frame"])
         w.writeheader()
         w.writerows(rows)
     return rows
+
+
+def make_storyboard(result: dict, per_sheet: int = 6, max_sheets: int = 8) -> dict:
+    """Turn an analysed video into a few picture sheets for chatbots that can't watch video
+    (Claude.ai takes images, ChatGPT samples frames). One tile per visit, labelled with its
+    time, plus a prompt explaining what the sheets are. Returns paths and the token cost."""
+    out_dir = Path(result["out_dir"])
+    sdir = out_dir / "storyboard"
+    sdir.mkdir(exist_ok=True)
+    for old in sdir.glob("*"):
+        old.unlink()
+    tiles = []
+    cap = cv2.VideoCapture(result["original_path"])
+    for v in result.get("visits", []):
+        label = f"visit {v['visit']}  {_mmss(v['start_s'])}-{_mmss(v['end_s'])}"
+        img = None
+        if "frame" in v:  # a clean frame (no boxes): the chatbot should see the scene itself
+            cap.set(cv2.CAP_PROP_POS_FRAMES, v["frame"])
+            ok, img = cap.read()
+            img = img if ok else None
+        if img is None and v.get("picture") and (out_dir / v["picture"]).exists():
+            img = cv2.imread(str(out_dir / v["picture"]))
+        if img is not None:
+            tiles.append((img, label))
+    cap.release()
+    if not tiles:  # nothing happened: one frame from the start, middle and end
+        cap = cv2.VideoCapture(result["original_path"])
+        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+        fps = result["summary"]["fps"]
+        for f in (0, n // 2, max(0, n - 2)):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+            ok, img = cap.read()
+            if ok:
+                tiles.append((img, _mmss(f / fps)))
+        cap.release()
+    tiles = tiles[:per_sheet * max_sheets]
+    sheets, tokens = [], 0
+    tw, th, cols = 640, 360, 3
+    for k in range(0, len(tiles), per_sheet):
+        group = tiles[k:k + per_sheet]
+        rows = (len(group) + cols - 1) // cols
+        sheet = np.full((rows * th, cols * tw, 3), 20, np.uint8)
+        for j, (img, label) in enumerate(group):
+            r, c = divmod(j, cols)
+            tile = cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA)
+            cv2.rectangle(tile, (0, 0), (tw, 34), (0, 0, 0), -1)
+            cv2.putText(tile, label, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+            sheet[r * th:(r + 1) * th, c * tw:(c + 1) * tw] = tile
+        path = sdir / f"storyboard_{len(sheets) + 1:02d}.jpg"
+        cv2.imwrite(str(path), sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        sheets.append(path)
+        tokens += image_tokens(sheet.shape[1], sheet.shape[0])
+    s = result["summary"]
+    prompt = (f"The attached {len(sheets)} image(s) are a storyboard of a {_mmss(s['duration_s'])} video, made by "
+              f"Pay Per Pixel. Each tile is one moment when something happened (a 'visit'), labelled with its "
+              f"start and end time. Quiet stretches with nothing happening "
+              f"were left out. Please describe what happens in each visit, list what you can identify (people, "
+              f"vehicles, animals and so on) with how many of each, and say if anything looks unusual.\n")
+    (sdir / "prompt.txt").write_text(prompt)
+    every_frame = s.get("claude_full_frame_tokens", s["full_frame_tokens"]) * s["looks"]
+    return {"folder": str(sdir), "sheets": [str(x) for x in sheets], "tiles": len(tiles),
+            "claude_tokens": tokens, "every_frame_claude_tokens": every_frame}
+
+
+def _mmss(seconds: float) -> str:
+    seconds = int(round(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 def process_video(src: Path, out_dir: Path, settings: Settings,

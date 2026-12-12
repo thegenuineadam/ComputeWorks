@@ -94,6 +94,13 @@ On the crossroads drone clip, Small gives on average 3.1 separate areas against 
 - **Version:** `ENGINE_VERSION` is now 5.
 - **Census caveats:** the log gives visits per camera. Population estimates need survey design and methods such as occupancy models, the Random Encounter Model, or capture–recapture for individually marked species.
 
+### Cost per video and storyboard (12 Dec)
+
+- **Cost per video:** the GUI shows a 1, 5, 10 and 60-minute table: tokens per second × length × price, for every-frame and Pay Per Pixel.
+- **Gemini comparison:** for Gemini models the table adds Gemini's own video input as a reference, using `GEMINI_VIDEO_TOKENS_PER_FRAME` (66 low, 258 high) at the same look rate, audio not counted. The media-resolution page says 70/280; the video page says 66/258.
+- **Be honest about Gemini:** native high-detail video costs about the same as Pay Per Pixel on Gemini (crossroads clip: $1.39 against $1.42 an hour on 3.8 Flash).
+- **Storyboard:** `make_storyboard(result)` writes `storyboard/storyboard_NN.jpg` (3×2 tiles of 640×360, a clean frame per visit from `visits[].frame`, with a time label; up to 8 sheets) plus `prompt.txt`. Each sheet is 1920×720, about 1,600–1,800 Claude tokens. `ENGINE_VERSION` is 7 (visits now record `frame`).
+
 ### Screen mode (`content_type = "Screen recording…"`)
 
 - Detection runs at 800 px wide with no blur.

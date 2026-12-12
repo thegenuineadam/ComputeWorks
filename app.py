@@ -384,8 +384,13 @@ class MainWindow(QMainWindow):
         self.visits_btn.setToolTip("A spreadsheet of every visit (something arrived, stayed and left), with a "
                                    "picture of each in the 'visits' folder. Useful for a wildlife census or reviewing footage.")
         self.visits_btn.clicked.connect(self.open_visits)
+        self.story_btn = QPushButton("Make storyboard for chat")
+        self.story_btn.setToolTip("Claude.ai can't watch video and ChatGPT only samples it. This turns the video into a "
+                                  "few picture sheets (one tile per visit, with times) plus a prompt you can paste "
+                                  "into any chatbot along with the pictures.")
+        self.story_btn.clicked.connect(self.make_storyboard)
         for w in (self.play_btn, self.prev_ev_btn, self.next_ev_btn, self.slider, self.time_lbl,
-                  self.boxes_chk, self.visits_btn, self.open_btn):
+                  self.boxes_chk, self.visits_btn, self.story_btn, self.open_btn):
             crow.addWidget(w, 1 if w is self.slider else 0)
         layout.addLayout(crow)
 
@@ -473,7 +478,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(busy)
 
     def _set_player_enabled(self, on: bool):
-        for w in (self.play_btn, self.slider, self.boxes_chk, self.open_btn, self.visits_btn, self.prev_ev_btn,
+        for w in (self.play_btn, self.slider, self.boxes_chk, self.open_btn, self.visits_btn, self.story_btn, self.prev_ev_btn,
                   self.next_ev_btn, self.pin_btn, self.clear_pins_btn, self.reanalyse_btn):
             w.setEnabled(on)
 
@@ -629,7 +634,11 @@ class MainWindow(QMainWindow):
         costs = {c["model"]: c for c in s.get("model_costs", [])}
 
         def money(x):
-            return f"${x:,.0f}" if x >= 100 else f"${x:,.2f}"
+            if x >= 100:
+                return f"${x:,.0f}"
+            if x >= 0.1 or x == 0:
+                return f"${x:,.2f}"
+            return f"${x:.4f}".rstrip("0")  # small amounts: keep enough digits to see the saving
 
         info = (f"{s['width']}×{s['height']}, {dur:.0f} s analysed, AI looking {lps:g}× a second. "
                 f"Pixels sent: <b>{s['pixels_sent_pct']:.0f}%</b>. Looks: {m['FULL']} full · {m['FOCUS']} focused · "
@@ -661,7 +670,27 @@ class MainWindow(QMainWindow):
                      "<tr><th align='left'>Model</th><th>$ / M tokens</th><th>Every full frame<br>(1 camera / month)</th>"
                      "<th>Pay Per Pixel<br>(1 camera / month)</th><th>Saved</th>"
                      f"<th>Saving for {n_cams:,} cameras<br>(per month)</th></tr>{''.join(rows)}</table>")
-            self.stats.setText(f"{head}<br><span style='color:#555'>{info}</span>{table}"
+            # What a 1, 5, 10 and 60 minute video would cost on the chosen model
+            base_s = c["baseline_tokens"] * pr / dur if dur else 0
+            fov_s = c["foveated_tokens"] * pr / dur if dur else 0
+            gem = c["family"] == "gemini"
+            mins = (1, 5, 10, 60)
+            hdr = "".join(f"<th>{m} min</th>" for m in mins)
+            def line(label, per_s, bold=False):
+                cells = "".join(f"<td align='right'>{'<b>' if bold else ''}{money(per_s * 60 * m)}{'</b>' if bold else ''}</td>" for m in mins)
+                return f"<tr><td>{label}</td>{cells}</tr>"
+            lines = line("Every look as a full frame", base_s) + line("Pay Per Pixel", fov_s, True) + \
+                line("Money saved", base_s - fov_s, True)
+            if gem:
+                for lvl, label in (("low", "Gemini's own video input, low detail"), ("high", "Gemini's own video input, high detail")):
+                    toks = foveate.GEMINI_VIDEO_TOKENS_PER_FRAME[lvl] * lps
+                    lines += line(f"<span style='color:#777'>{label} (reference)</span>", toks * pr)
+            per_video = ("<table cellspacing='0' cellpadding='2' style='margin-top:6px'>"
+                         f"<tr><th align='left'>Cost per video on {model} ({c['saved_pct']:.0f}% saved)</th>{hdr}</tr>{lines}</table>")
+            if gem:
+                per_video += ("<span style='color:#888'>Gemini's own video input is cheaper but low detail (66 tokens a frame; "
+                              "258 at high detail, audio not counted). Pay Per Pixel keeps the moving parts at full resolution.</span><br>")
+            self.stats.setText(f"{head}<br><span style='color:#555'>{info}</span>{per_video}{table}"
                                "<span style='color:#888'>Estimates only: no AI is called. Hover here for how costs are worked out.</span>")
         else:  # results saved by an older version of the app
             self.stats.setText(f"<span style='font-size:22px'><b>{s['saved_pct']:.0f}% fewer image tokens</b></span><br>{info}"
@@ -773,6 +802,20 @@ class MainWindow(QMainWindow):
     def open_folder(self):
         if self.result:
             self._open_path(self.result["out_dir"])
+
+    def make_storyboard(self):
+        if not self.result:
+            return
+        if not self.result.get("visits") and not (Path(self.result["out_dir"]) / "visits.csv").exists():
+            QMessageBox.information(self, "Re-analyse first", "This result was made by an older version. "
+                                    "Press Re-analyse, then try again.")
+            return
+        info = foveate.make_storyboard(self.result)
+        saved = 100 * (1 - info["claude_tokens"] / max(1, info["every_frame_claude_tokens"]))
+        self.status.setText(f"Storyboard: {len(info['sheets'])} picture(s), {info['tiles']} moments, about "
+                            f"{info['claude_tokens']:,} Claude tokens ({saved:.1f}% less than every look as a full frame). "
+                            "Attach the pictures and paste prompt.txt into Claude or ChatGPT.")
+        self._open_path(info["folder"])
 
     def open_visits(self):
         if not self.result:
