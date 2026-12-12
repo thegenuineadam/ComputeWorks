@@ -125,8 +125,8 @@ def pill(txt, size=38, dark=False):
 def load_material():
     m = {}
     meta = json.load(open(ROOT / "outputs/demo_crossroads/meta.json"))
-    box = json.load(open("/tmp/p_boxes.json"))
-    look = min(meta["looks"], key=lambda l: abs(l["t"] - 22.522))
+    box = json.load(open(WORK / "assets/p_boxes.json"))
+    look = min(meta["looks"], key=lambda l: abs(l["t"] - box["t"]))   # a moment where every box is really moving
     cap = cv2.VideoCapture(str(WORK / "src/crossroads1080.mp4"))
     cap.set(cv2.CAP_PROP_POS_FRAMES, look["frame"])
     ok, fr = cap.read()
@@ -143,11 +143,12 @@ def load_material():
     sx = W / box["W"]
     m["boxes"] = [tuple(int(v * sx) for v in b) for b in box["boxes"]]
     m["app"] = sorted((WORK / "app").glob("a*.jpg"))
-    m["tiles"] = [Image.open(f"/tmp/q_tile{i}.jpg").convert("RGBA") for i in (0, 1, 2, 3, 4, 5, 6, 8)]
-    times = json.load(open("/tmp/q_tiles.json"))
+    n_tiles = len(json.load(open(WORK / "assets/w_tiles.json")))
+    m["tiles"] = [Image.open(WORK / f"assets/w_tile{i}.jpg").convert("RGBA") for i in range(n_tiles)]
+    times = json.load(open(WORK / "assets/w_tiles.json"))
     sheet = Image.new("RGBA", (1920, 720), (20, 20, 20, 255))
-    for j, i in enumerate((0, 2, 3, 4, 5, 8)):
-        tile = Image.open(f"/tmp/q_tile{i}.jpg").convert("RGBA").resize((640, 360))
+    for j, i in enumerate((0, 1, 2, 4, 5, 6)):
+        tile = Image.open(WORK / f"assets/w_tile{i}.jpg").convert("RGBA").resize((640, 360))
         d = ImageDraw.Draw(tile)
         d.rectangle((0, 0, 640, 34), fill=(0, 0, 0, 255))
         s_ = int(round(times[i]["start"])); e_ = int(round(times[i]["end"]))
@@ -198,9 +199,9 @@ def s1(c, t):  # hook
 def s2(c, t):  # the waste
     c.paste(PAPER + (255,), (0, 0, W, H))
     reveal(c, "THE WASTE", 26, 140, 120, t, 0.1, colour=ORANGE)
-    n = int(172800 * prog(t, 0.35, 1.6))
+    n = int(86400 * prog(t, 0.35, 1.6))
     reveal(c, f"{n:,}", 230, 128, 170, t, 0.25)
-    reveal(c, "pictures a day, from one camera an AI checks twice a second", 42, 140, 470, t, 0.6, weight=500, colour=(74, 70, 63), width=1000)
+    reveal(c, "pictures a day, from one camera an AI checks once a second", 42, 140, 470, t, 0.6, weight=500, colour=(74, 70, 63), width=1000)
     reveal(c, "Most show nothing new. You pay for every one anyway.", 40, 140, 640, t, 2.2, weight=600, width=1100)
     # grid of little pictures, a few orange (the ones with anything new)
     d = ImageDraw.Draw(c)
@@ -212,9 +213,9 @@ def s2(c, t):  # the waste
         gx, gy = 1360 + (k % 12) * 36, 150 + (k // 12) * 26
         col = ORANGE if k in hot else (217, 210, 197)
         d.rounded_rectangle((gx, gy, gx + 28, gy + 18), 3, fill=col + (int(255 * a),))
-    v = int(62000 * prog(t, 3.0, 1.6))
+    v = int(6764 * prog(t, 3.0, 1.6))
     reveal(c, f"${v:,} a month", 104, 900, 780, t, 2.9, colour=ORANGE)
-    reveal(c, "for 100 cameras, on one of the cheapest models", 30, 905, 925, t, 3.2, weight=500, colour=DIM)
+    reveal(c, "for a 20-camera site, on one of the cheapest models", 30, 905, 925, t, 3.2, weight=500, colour=DIM)
 
 
 def s3(c, t):  # title reveal
@@ -258,7 +259,7 @@ def s4(c, t):  # the real app
     shadow(c, (px, py, px + pw, py + ph), alpha=160)
     c.alpha_composite(crop, (px, py))
     caps = [(0.0, 3.4, "This is the real app, running on a drone clip of a crossroads."),
-            (3.6, 6.6, "Left, the video. Right, what the AI actually gets."),
+            (3.6, 6.6, "Left, the original video. Right, what the AI actually gets."),
             (6.8, 10.4, "Sharp crops where things move, a cheap blurry glance everywhere else."),
             (10.6, 13.0, "Then it works out what you save, on every model.")]
     for a, b, txt in caps:
@@ -271,26 +272,26 @@ def s4(c, t):  # the real app
 def s5(c, t):  # the saving
     c.paste(PAPER + (255,), (0, 0, W, H))
     reveal(c, "THE SAVING", 26, 140, 120, t, 0.1, colour=ORANGE)
-    p = int(92 * prog(t, 0.3, 1.4))
+    p = int(85 * prog(t, 0.3, 1.4))
     reveal(c, f"{p}%", 300, 128, 150, t, 0.2, colour=ORANGE)
     reveal(c, "cheaper on Claude Haiku 5.5", 44, 145, 500, t, 0.6, weight=500, colour=(74, 70, 63))
-    v = int(57391 * prog(t, 1.4, 1.5))
+    v = int(5738 * prog(t, 1.4, 1.5))
     reveal(c, f"${v:,}", 140, 1040, 210, t, 1.3)
-    reveal(c, "saved a month across 100 cameras", 40, 1046, 395, t, 1.6, weight=500, colour=(74, 70, 63), width=760)
-    reveal(c, "77% cheaper on Gemini 3.8 Flash too. 7% of the pixels.", 40, 145, 720, t, 3.0, weight=600, width=1500)
+    reveal(c, "saved a month across a 20-camera site", 40, 1046, 395, t, 1.6, weight=500, colour=(74, 70, 63), width=760)
+    reveal(c, "70% cheaper on Gemini 3.8 Flash. Images and a text prompt on every call, at list prices.", 40, 145, 720, t, 3.0, weight=600, width=1500)
 
 
 def s6(c, t):  # wildlife
     c.paste((13, 13, 12, 255), (0, 0, W, H))
     reveal(c, "WILDLIFE CENSUS", 26, 140, 110, t, 0.1, colour=ORANGE)
-    reveal(c, "A trail camera on one log logged 19 visits in three minutes", 74, 135, 160, t, 0.25, colour=(243, 239, 231), width=1500)
-    reveal(c, "The AI only paid for those moments.", 40, 140, 380, t, 0.9, weight=500, colour=(201, 194, 181))
+    reveal(c, "A year of trail-camera highlights from one log, split into 13 visits", 70, 135, 160, t, 0.25, colour=(243, 239, 231), width=1550)
+    reveal(c, "The AI only paid for the moments with an animal in them.", 40, 140, 380, t, 0.9, weight=500, colour=(201, 194, 181))
     x = 140 - t * 120
-    for k, tile in enumerate(M["tiles"] * 2):
+    for k, tile in enumerate(M["tiles"] * 3):
         tx = x + k * 540
         if tx > W or tx < -520:
             continue
-        a = prog(t, 0.4 + (k % 8) * 0.1, 0.6)
+        a = prog(t, 0.4 + (k % len(M["tiles"])) * 0.1, 0.6)
         img = rounded(tile.resize((500, 281)), 16)
         put(c, img, tx, 560, alpha=a, dy=(1 - a) * 40)
 
@@ -298,7 +299,7 @@ def s6(c, t):  # wildlife
 def s7(c, t):  # chat storyboard
     c.paste((13, 13, 12, 255), (0, 0, W, H))
     reveal(c, "Claude can't watch video.", 80, 140, 120, t, 0.15, colour=(243, 239, 231))
-    reveal(c, "So Pay Per Pixel turns three minutes into four pictures, with 98.5% fewer tokens.", 42, 142, 250, t, 0.8,
+    reveal(c, "So Pay Per Pixel turns three minutes of footage into three pictures like this, with 98% fewer tokens.", 42, 142, 250, t, 0.8,
            weight=500, colour=(255, 196, 150), width=1600)
     p = prog(t, 0.9, 0.8)
     sb = rounded(M["storyboard"].resize((1500, 562)), 16)

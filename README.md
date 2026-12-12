@@ -35,7 +35,7 @@ Your eye has a small sharp centre (the *fovea*), and everything else you see is 
 
 ### How cost is estimated, and comparing Claude with Gemini
 
-The baseline is "send the full frame every time the AI looks". Every result shows a table comparing Claude Opus, Sonnet and Haiku 5.5 with Gemini 3.8 Flash, 3.1 Flash-Lite and 3.1 Pro.
+The baseline is "send the full frame every time the AI looks". Both sides also count a 100-token text instruction for every AI call made (a skipped look makes no call), and the camera presets check once a second, which is fast enough to catch a fall or a break-in. Every result shows a table comparing Claude Opus, Sonnet and Haiku 5.5 with Gemini 3.8 Flash, 3.1 Flash-Lite and 3.1 Pro.
 
 - **Claude** charges by image size: `tokens = ceil(width / 28) × ceil(height / 28)`, after the image is shrunk to fit the model's limits (current models: 2,576 px long edge and 4,784 tokens). Small crops are cheap, so they're sent as separate images.
 - **Gemini** (3.x and 4.x) charges a **fixed amount per image**, set by its "media resolution": 280 tokens (low), 560 (medium), 1,120 (high, the default) or 2,240 (ultra). Separate crops would cost more than the full frame. So each look's overview and crops are **packed into one image**, at the lowest detail level that keeps them as sharp as the full frame. A look therefore never costs less than 280 tokens, and that's why Gemini savings top out around 75%, plus whatever the skipped looks save.
@@ -93,7 +93,7 @@ python tools/make_test_screen.py test_screen.mp4  # UI test: typing, sign-in, sp
 
 | Video | Saved on Claude | Saved on Gemini | Notes |
 |---|---|---|---|
-| Top-down drone over a crossroads, 1280×720, 60 s, small targets | **92.9%** | 75.8% | Each car gets its own box. At 24 looks a second: 94% and 77% |
+| Top-down drone over a crossroads, 1280×720, 60 s, small targets, once a second, with the prompt cost | **84.8%** | 70.3% | Each car gets its own box. Claude Haiku: $338 → $51 per camera a month; a 20-camera site saves about $5,700 |
 | Room test clip, 1280×720, 30 s | **89.5%** | 73.8% | 3 events. Without the routine-motion filter, Claude 84.6%, and the fan looks like constant activity |
 | UI-test screen recording, 1280×720, 30 s | **92.1%** | 76.2% | Only typed text, the spinner, the clock and the chart get sent |
 | "Me at the zoo", 320×240 hand-held close-up | 51.5% | n/a | The presenter fills the frame and moves constantly |

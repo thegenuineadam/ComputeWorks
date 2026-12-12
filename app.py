@@ -420,7 +420,7 @@ class MainWindow(QMainWindow):
         cam_row.addWidget(QLabel("Cameras:"))
         self.cameras = QSpinBox()
         self.cameras.setRange(1, 100000)
-        self.cameras.setValue(100)
+        self.cameras.setValue(20)
         self.cameras.setToolTip("How many cameras like this one a customer runs. The costs below scale with it.")
         self.cameras.valueChanged.connect(lambda _: self.refresh_stats())
         cam_row.addWidget(self.cameras)
@@ -701,7 +701,8 @@ class MainWindow(QMainWindow):
             "Gemini charges a fixed amount per image (280 to 2,240 tokens by detail level), so each look's crops are "
             f"packed into one image: {s.get('gemini_full_frame_tokens', 1120):,} tokens a full frame at high detail, 280 minimum.\n"
             f"Gemini's own video input would be {s.get('gemini_native_video_tokens', 0):,} tokens (70 a frame) but at low detail.\n"
-            "Only images sent to the AI are counted, not the AI's written answers. Prices checked 10 Dec 2026.")
+            "Counts the images plus a 100-token text instruction for every AI call made (skipped looks make no call). "
+            "The AI's written answers are not counted. Prices checked 10 Dec 2026.")
 
     def _read_pair(self):
         ok1, f1 = self.caps[0].read()

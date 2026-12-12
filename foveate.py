@@ -30,7 +30,7 @@ import numpy as np
 
 # Bump this whenever detection or costing changes, so the app can tell that a saved
 # result was made by an older version and should be analysed again.
-ENGINE_VERSION = 7
+ENGINE_VERSION = 8
 
 # --------------------------------------------------------------------------
 # Cost model: how many tokens an image costs.
@@ -157,13 +157,13 @@ DEFAULT_TARGET = next(iter(TARGET_SIZES))
 
 # Ready-made settings for the use cases we demo. Each maps to Settings fields.
 PRESETS = {
-    "CCTV / care home camera": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
+    "CCTV / care home camera": dict(content_type=CONTENT_TYPES[0], looks_per_second=1.0,
                                     heartbeat_seconds=10.0, max_seconds=120, routine_filter=True,
                                     target_size=DEFAULT_TARGET, count_frame_seconds=0.0),
-    "Drone / top-down (small targets)": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
+    "Drone / top-down (small targets)": dict(content_type=CONTENT_TYPES[0], looks_per_second=1.0,
                                              heartbeat_seconds=10.0, max_seconds=120, routine_filter=True,
                                              target_size="Small (drone, distant, top-down)", count_frame_seconds=0.0),
-    "Wildlife camera trap (census)": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
+    "Wildlife camera trap (census)": dict(content_type=CONTENT_TYPES[0], looks_per_second=1.0,
                                           heartbeat_seconds=30.0, max_seconds=180, routine_filter=True,
                                           target_size="Small (drone, distant, top-down)", count_frame_seconds=5.0),
     "Search long footage (police, security)": dict(content_type=CONTENT_TYPES[0], looks_per_second=1.0,
@@ -196,6 +196,9 @@ class Settings:
     # Counting mode: motion-based crops miss animals that are standing still, so for a census
     # we also send one sharp full frame when a visit starts and then every N seconds during it.
     count_frame_seconds: float = 0.0  # 0 = off
+    # Every real AI call also sends a short text instruction ("Describe any vehicles...").
+    # Count it on both sides: a skipped look saves it, a focused look still pays it.
+    prompt_tokens_per_call: int = 100
 
 
 class Cancelled(Exception):
@@ -939,12 +942,16 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
                 gemini_tokens = gemini_tokens_for(mosaic.shape[0] * mosaic.shape[1], W * H, settings.gemini_level)
             else:
                 gemini_tokens = 0
-            totals["claude"][0] += claude_full
+            overhead = settings.prompt_tokens_per_call
+            if mode != "SKIP":  # a call is made, so its text instruction is paid for too
+                claude_tokens += overhead
+                gemini_tokens += overhead
+            totals["claude"][0] += claude_full + overhead
             totals["claude"][1] += claude_tokens
-            totals["gemini"][0] += gemini_full
+            totals["gemini"][0] += gemini_full + overhead
             totals["gemini"][1] += gemini_tokens
             tokens = claude_tokens if family == "claude" else gemini_tokens
-            baseline_total += full_tokens
+            baseline_total += full_tokens + overhead
             fovea_total += tokens
             pixels_baseline += W * H
             pixels_sent += sum(img.shape[0] * img.shape[1] for _, img in images)

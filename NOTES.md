@@ -83,6 +83,16 @@ On the crossroads drone clip, Small gives on average 3.1 separate areas against 
 
 **Look rate:** up to 30 a second in the window, capped at the video's frame rate (`summary.looks_per_second`). Turn off "Save images sent to AI" at high rates (24 looks a second over 60 s is about 1,400 looks).
 
+### Realistic costs (12 Dec, late)
+
+- `prompt_tokens_per_call` (default 100) is added to every call made, on both sides. Skipped looks pay nothing.
+- The CCTV, drone and wildlife presets check once a second, and the GUI defaults to 20 cameras.
+- `ENGINE_VERSION` is 8.
+- **Crossroads demo:** 84.8% saved on Claude (Haiku: $338 → $51 per camera a month, 20 cameras save $5,738) and 70.3% on Gemini 3.8 Flash.
+- **The video's hook** uses a look at 8.0 s where all 5 moving boxes were verified (the share of each box's pixels changing over 0.25 s, after phase-correlation wobble correction, is above 0.12).
+- **The video and slides:** the log-bridge video is a compilation of a year's highlights, so they say "a year of highlights split into 13 visits", never "19 visits in three minutes".
+- **Video assets** live in `brag-output/work/assets/`, not `/tmp`.
+
 ### Counting mode and visit log (12 Dec)
 
 - **Why counting mode exists:** motion-based crops miss animals standing still (a flock where only 3 of 12 turkeys move).
