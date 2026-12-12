@@ -18,6 +18,7 @@ No GUI code lives here, so it can be tested on its own.
 """
 from __future__ import annotations
 
+import csv
 import json
 import math
 from dataclasses import asdict, dataclass, field
@@ -29,7 +30,7 @@ import numpy as np
 
 # Bump this whenever detection or costing changes, so the app can tell that a saved
 # result was made by an older version and should be analysed again.
-ENGINE_VERSION = 4
+ENGINE_VERSION = 5
 
 # --------------------------------------------------------------------------
 # Cost model: how many tokens an image costs.
@@ -153,16 +154,19 @@ DEFAULT_TARGET = next(iter(TARGET_SIZES))
 PRESETS = {
     "CCTV / care home camera": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
                                     heartbeat_seconds=10.0, max_seconds=120, routine_filter=True,
-                                    target_size=DEFAULT_TARGET),
+                                    target_size=DEFAULT_TARGET, count_frame_seconds=0.0),
     "Drone / top-down (small targets)": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
                                              heartbeat_seconds=10.0, max_seconds=120, routine_filter=True,
-                                             target_size="Small (drone, distant, top-down)"),
+                                             target_size="Small (drone, distant, top-down)", count_frame_seconds=0.0),
+    "Wildlife camera trap (census)": dict(content_type=CONTENT_TYPES[0], looks_per_second=2.0,
+                                          heartbeat_seconds=30.0, max_seconds=180, routine_filter=True,
+                                          target_size="Small (drone, distant, top-down)", count_frame_seconds=5.0),
     "Search long footage (police, security)": dict(content_type=CONTENT_TYPES[0], looks_per_second=1.0,
                                                    heartbeat_seconds=30.0, max_seconds=3600, routine_filter=True,
-                                                   target_size=DEFAULT_TARGET),
+                                                   target_size=DEFAULT_TARGET, count_frame_seconds=0.0),
     "UI test recording (Cypress, Playwright)": dict(content_type=CONTENT_TYPES[1], looks_per_second=2.0,
                                                     heartbeat_seconds=60.0, max_seconds=600, routine_filter=True,
-                                                    target_size=DEFAULT_TARGET),
+                                                    target_size=DEFAULT_TARGET, count_frame_seconds=0.0),
 }
 
 
@@ -184,6 +188,9 @@ class Settings:
     target_size: str = DEFAULT_TARGET
     model: str = DEFAULT_MODEL      # which model's token rule and price drive the main figures
     gemini_level: str = "high"      # Gemini baseline: full frames at this media resolution
+    # Counting mode: motion-based crops miss animals that are standing still, so for a census
+    # we also send one sharp full frame when a visit starts and then every N seconds during it.
+    count_frame_seconds: float = 0.0  # 0 = off
 
 
 class Cancelled(Exception):
@@ -429,6 +436,8 @@ def find_events(looks, look_interval_s):
     """Group looks with real activity into events: (start, end) stretches of time."""
     events, cur = [], None
     for lk in looks:
+        if lk["reason"] in ("scene cut", "camera moved to a new view", "new page"):
+            cur = None  # a new scene is always a new event (e.g. the next clip in a trail-cam compilation)
         active = lk.get("n_moving", 0) > 0 or (lk["mode"] == "FULL" and lk["reason"] != "first look")
         if not active:
             continue
@@ -442,6 +451,46 @@ def find_events(looks, look_interval_s):
     for e in events:
         e["end_t"] = round(e["end_t"] + look_interval_s, 3)
     return events
+
+
+def write_visit_log(out_dir: Path, video_path: Path, looks, events, frames_meta, fps) -> list:
+    """Write visits.csv plus one picture per visit (an event: something arrived, stayed, left).
+    The picture is the visit's first full frame if there is one (a count frame), otherwise
+    its busiest moment, with the detected areas drawn on. This is the raw material for a
+    wildlife census or for reviewing long footage."""
+    vdir = out_dir / "visits"
+    vdir.mkdir(exist_ok=True)
+    for old in vdir.glob("*.jpg"):
+        old.unlink()
+    cap = cv2.VideoCapture(str(video_path))
+    rows = []
+    for i, e in enumerate(events, 1):
+        inside = [lk for lk in looks if e["start_t"] <= lk["t"] < e["end_t"]]
+        if not inside:
+            continue
+        fulls = [lk for lk in inside if lk["mode"] == "FULL"]
+        best = fulls[0] if fulls else max(inside, key=lambda lk: lk.get("n_motion", 0))
+        image = ""
+        cap.set(cv2.CAP_PROP_POS_FRAMES, best["frame"])
+        ok, frame = cap.read()
+        if ok:
+            thick = max(2, frame.shape[1] // 400)
+            for x, y, w, h, st in frames_meta[best["frame"]]["r"]:
+                cv2.rectangle(frame, (x, y), (x + w - 1, y + h - 1), STATE_COLOURS.get(st, COLOUR_MOVING), thick)
+            image = f"visits/visit_{i:03d}.jpg"
+            cv2.imwrite(str(out_dir / image), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        rows.append({"visit": i, "start_s": round(e["start_t"], 1), "end_s": round(e["end_t"], 1),
+                     "duration_s": round(e["end_t"] - e["start_t"], 1), "looks": len(inside),
+                     "most_areas_at_once": max(lk.get("n_motion", 0) for lk in inside),
+                     "count_frames": sum(1 for lk in inside if lk["reason"].startswith("count frame")),
+                     "picture": image})
+    cap.release()
+    with open(out_dir / "visits.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["visit", "start_s", "end_s", "duration_s", "looks",
+                                          "most_areas_at_once", "count_frames", "picture"])
+        w.writeheader()
+        w.writerows(rows)
+    return rows
 
 
 def process_video(src: Path, out_dir: Path, settings: Settings,
@@ -594,6 +643,8 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
     look_interval = fps / max(looks_per_second, 0.01)  # in frames
     next_look = 0.0
     pending_full, full_reason = True, "first look"
+    prev_look_motion = False   # did the previous look have anything moving or present?
+    last_full_t = -1e9         # when the AI last received a full frame
     last_sent_t = -1e9
     shown_view = np.zeros((H, W, 3), np.uint8)
     shown_mode, shown_info = "SKIP", "waiting"
@@ -737,8 +788,16 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
             crop_area = sum(b[2] * b[3] for b in send_boxes)
             n_motion = len(regions)
             n_moving = sum(1 for r in frame_regions[:n_motion] if r[4] == 1)
+            count_reason = None
+            if settings.count_frame_seconds > 0 and not screen and n_moving > 0:
+                if not prev_look_motion:
+                    count_reason = "count frame: a visit starts"
+                elif t - last_full_t >= settings.count_frame_seconds:
+                    count_reason = "count frame"
             if pending_full:
                 mode, reason = "FULL", full_reason
+            elif count_reason:
+                mode, reason = "FULL", count_reason
             elif send_boxes and crop_area > FULL_IF_CROPS_OVER * W * H:
                 mode, reason = "FULL", "most of the frame changing"
             elif send_boxes:
@@ -755,6 +814,9 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
             else:
                 mode, reason = "SKIP", "nothing changed"
             pending_full = False
+            prev_look_motion = n_motion > 0
+            if mode == "FULL":
+                last_full_t = t
 
             images = []  # (name, image) pairs that would be sent to the AI
             ctx = cv2.resize(frame, (ctx_w, ctx_h), interpolation=cv2.INTER_AREA)
@@ -875,6 +937,7 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
     gemini_video_tokens = GEMINI_VIDEO_FRAME_TOKENS * len(looks)
     events = find_events(looks, look_interval / fps)
     active_s = sum(e["end_t"] - e["start_t"] for e in events)
+    visits = write_visit_log(out_dir, orig_path, looks, events, frames_meta, fps)
     summary = {
         "frames": frame_idx, "fps": round(fps, 3), "duration_s": round(duration, 2),
         "width": W, "height": H, "looks": len(looks), "modes": counts,
@@ -889,13 +952,13 @@ def process_video(src: Path, out_dir: Path, settings: Settings,
         "claude_full_frame_tokens": claude_full, "gemini_full_frame_tokens": gemini_full,
         "provider_totals": totals, "model_costs": model_costs,
         "gemini_native_video_tokens": gemini_video_tokens,
-        "events": len(events), "active_seconds": round(active_s, 1),
+        "events": len(events), "active_seconds": round(active_s, 1), "visits_csv": "visits.csv",
         "active_pct": round(100 * active_s / duration, 1) if duration else 0.0,
         "settings": asdict(settings),
     }
     meta = {"engine_version": ENGINE_VERSION, "source": str(src), "title": title or src.stem, "original": orig_path.name,
             "ai_view": ai_path.name, "bar_height": bar_h, "summary": summary, "looks": looks,
-            "events": events, "frames": frames_meta}
+            "events": events, "visits": visits, "frames": frames_meta}
     meta_path = out_dir / "meta.json"
     meta_path.write_text(json.dumps(meta))
     return load_result(meta_path)

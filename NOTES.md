@@ -83,6 +83,17 @@ On the crossroads drone clip, Small gives on average 3.1 separate areas against 
 
 **Look rate:** up to 30 a second in the window, capped at the video's frame rate (`summary.looks_per_second`). Turn off "Save images sent to AI" at high rates (24 looks a second over 60 s is about 1,400 looks).
 
+### Counting mode and visit log (12 Dec)
+
+- **Why counting mode exists:** motion-based crops miss animals standing still (a flock where only 3 of 12 turkeys move).
+- **How it works:** `count_frame_seconds > 0` sends a FULL look ("count frame") when moving things appear after a look with none (a visit starts), then every N seconds while motion continues.
+- **Where it's used:** the Wildlife camera trap (census) preset uses 5 s and Small targets. Other presets set it to 0.
+- **Cost:** on the trail-cam clip `ff5c1P9xA7o` (first 180 s), Claude saving goes from 80.4% to 73.4%.
+- **Visit splitting:** scene cuts, new views and new pages always start a new event, so compilations split into one visit per clip (3 → 10 visits on that clip).
+- **Visit log:** `write_visit_log` saves `visits.csv` (visit, start/end/duration, looks, most areas at once, count frames, picture) and `visits/visit_NNN.jpg`, using the visit's first FULL frame (or its busiest look) with boxes drawn.
+- **Version:** `ENGINE_VERSION` is now 5.
+- **Census caveats:** the log gives visits per camera. Population estimates need survey design and methods such as occupancy models, the Random Encounter Model, or capture–recapture for individually marked species.
+
 ### Screen mode (`content_type = "Screen recording…"`)
 
 - Detection runs at 800 px wide with no blur.

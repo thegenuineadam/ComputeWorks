@@ -103,7 +103,7 @@ It suits **fixed cameras and screen recordings** best: CCTV, care homes, shops, 
 - **Care homes and CCTV:** watch for falls or intruders without paying for empty rooms.
 - **Searching long footage** (security, investigations): hours of video become a short list of events to review, and only those cost anything.
 - **UI-test recordings** (Cypress, Playwright): AI test triage reads the steps that changed, not hundreds of near-identical screenshots, and crops keep small error text readable.
-- **Wildlife camera traps:** about 76% of Snapshot Serengeti's 7.1 million images are empty ([LILA](https://lila.science/datasets/snapshot-serengeti)).
+- **Wildlife camera traps and census:** about 76% of Snapshot Serengeti's 7.1 million images are empty ([LILA](https://lila.science/datasets/snapshot-serengeti)). The **Wildlife camera trap (census)** preset skips empty footage, ignores swaying leaves, and crops each animal sharply. It also adds a **counting mode**: motion-based crops miss animals that are standing still, so it sends one sharp full frame when a visit starts and every 5 seconds during it, letting the AI count the whole group. Every analysis writes a **visit log** (`visits.csv`, plus one picture per visit in `visits/`). That's the raw data ecologists use for occupancy and encounter-rate estimates. Uncertain species can be flagged for experts. On a one-year trail-camera compilation (first 180 s), it saves 73% on Claude with counting on, and 80% with it off.
 - **Video editing:** a pinned and tracked region is what an editing model needs, for example to replace someone's jacket across a clip.
 
 ## Prior art (and what's different)

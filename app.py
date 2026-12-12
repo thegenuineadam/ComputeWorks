@@ -291,6 +291,9 @@ class MainWindow(QMainWindow):
         self.price.setPrefix("$")
         self.model.currentTextChanged.connect(lambda m: self.price.setValue(foveate.MODELS[m][1]))
         self.price.valueChanged.connect(lambda _: self.refresh_stats())
+        self.count_s = self._dspin(0, 120, 0.0, 1, "Counting mode: also send one sharp full frame when a visit starts and "
+                                   "then every this many seconds, so the AI can count animals that are standing still. 0 = off.")
+        self.count_s.setSpecialValueText("off")
         self.payload_chk = QCheckBox("Save images sent to AI")
         self.payload_chk.setChecked(True)
         self.payload_chk.setToolTip("Save every image the AI would receive into the output folder. "
@@ -316,7 +319,8 @@ class MainWindow(QMainWindow):
         adv_row.setContentsMargins(0, 0, 0, 0)
         for label, w in [("Content", self.content), ("Analyse first", self.max_s),
                          ("Keep watching stopped things (s)", self.hold), ("Blurry check every (s)", self.heart),
-                         ("Motion sensitivity", self.sens), (None, self.routine_chk), ("$ / M tokens", self.price),
+                         ("Motion sensitivity", self.sens), (None, self.routine_chk),
+                         ("Count frame every (s)", self.count_s), ("$ / M tokens", self.price),
                          (None, self.payload_chk)]:
             if label:
                 adv_row.addWidget(QLabel(label))
@@ -376,8 +380,12 @@ class MainWindow(QMainWindow):
         self.boxes_chk.stateChanged.connect(lambda _: self.show_current())
         self.open_btn = QPushButton("Open output folder")
         self.open_btn.clicked.connect(self.open_folder)
+        self.visits_btn = QPushButton("Open visit log")
+        self.visits_btn.setToolTip("A spreadsheet of every visit (something arrived, stayed and left), with a "
+                                   "picture of each in the 'visits' folder. Useful for a wildlife census or reviewing footage.")
+        self.visits_btn.clicked.connect(self.open_visits)
         for w in (self.play_btn, self.prev_ev_btn, self.next_ev_btn, self.slider, self.time_lbl,
-                  self.boxes_chk, self.open_btn):
+                  self.boxes_chk, self.visits_btn, self.open_btn):
             crow.addWidget(w, 1 if w is self.slider else 0)
         layout.addLayout(crow)
 
@@ -447,6 +455,7 @@ class MainWindow(QMainWindow):
         self.max_s.setValue(int(p["max_seconds"]))
         self.routine_chk.setChecked(p["routine_filter"])
         self.target.setCurrentText(p.get("target_size", foveate.DEFAULT_TARGET))
+        self.count_s.setValue(p.get("count_frame_seconds", 0.0))
 
     def settings(self) -> foveate.Settings:
         return foveate.Settings(
@@ -455,7 +464,8 @@ class MainWindow(QMainWindow):
             sensitivity=self.sens.currentText(), model=self.model.currentText(),
             price_per_million=self.price.value(), content_type=self.content.currentText(),
             routine_filter=self.routine_chk.isChecked(), target_size=self.target.currentText(),
-            save_payload=self.payload_chk.isChecked(), pins=[dict(p) for p in self.pins])
+            save_payload=self.payload_chk.isChecked(), count_frame_seconds=self.count_s.value(),
+            pins=[dict(p) for p in self.pins])
 
     def _busy(self, busy: bool):
         for w in (self.go_btn, self.file_btn, self.prev_btn, self.demo_btn, self.url, self.reanalyse_btn, self.pin_btn):
@@ -463,7 +473,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(busy)
 
     def _set_player_enabled(self, on: bool):
-        for w in (self.play_btn, self.slider, self.boxes_chk, self.open_btn, self.prev_ev_btn,
+        for w in (self.play_btn, self.slider, self.boxes_chk, self.open_btn, self.visits_btn, self.prev_ev_btn,
                   self.next_ev_btn, self.pin_btn, self.clear_pins_btn, self.reanalyse_btn):
             w.setEnabled(on)
 
@@ -624,7 +634,8 @@ class MainWindow(QMainWindow):
         info = (f"{s['width']}×{s['height']}, {dur:.0f} s analysed, AI looking {lps:g}× a second. "
                 f"Pixels sent: <b>{s['pixels_sent_pct']:.0f}%</b>. Looks: {m['FULL']} full · {m['FOCUS']} focused · "
                 f"{m['GLANCE']} glance · <b>{m['SKIP']} skipped</b> ({100 * m['SKIP'] / looks:.0f}%). "
-                f"Events: {s.get('events', 0)}.")
+                f"Visits: {s.get('events', 0)}" + (f" (count frames every {s['settings']['count_frame_seconds']:g} s)"
+                                                    if s["settings"].get("count_frame_seconds") else "") + ".")
         if model in costs:
             # Price for the chosen model follows the price box, others use list prices
             c = dict(costs[model])
@@ -750,16 +761,28 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.play_btn.setText("Play")
 
+    def _open_path(self, path):
+        path = str(path)
+        if platform.system() == "Windows":
+            os.startfile(path)  # noqa: S606 - opens it with the default program
+        elif platform.system() == "Darwin":
+            subprocess.run(["open", path], check=False)
+        else:
+            subprocess.run(["xdg-open", path], check=False)
+
     def open_folder(self):
+        if self.result:
+            self._open_path(self.result["out_dir"])
+
+    def open_visits(self):
         if not self.result:
             return
-        folder = self.result["out_dir"]
-        if platform.system() == "Windows":
-            os.startfile(folder)  # noqa: S606 - opens the folder in Explorer
-        elif platform.system() == "Darwin":
-            subprocess.run(["open", folder], check=False)
+        csv_path = Path(self.result["out_dir"]) / "visits.csv"
+        if csv_path.exists():
+            self._open_path(csv_path)
         else:
-            subprocess.run(["xdg-open", folder], check=False)
+            QMessageBox.information(self, "No visit log", "This result was made by an older version. "
+                                    "Press Re-analyse to create a visit log.")
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
