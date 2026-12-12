@@ -1,0 +1,3 @@
+Pay Per Pixel only sends an AI the parts of a video that matter: sharp crops of what moves, a cheap glance at the rest, and nothing at all when nothing changes. On a drone clip of a crossroads it cut image costs by 92%, and a trail camera's three minutes of wildlife became four pictures Claude can read. Built at ComputeWorks, Track 1: Stop Wasting Compute.
+
+Music: Sascha Ende, ende.app (CC BY 4.0)
